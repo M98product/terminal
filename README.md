@@ -1,42 +1,42 @@
 # M98 Terminal — Robinhood Chain
 
-Terminal de trading non-custodial pour les tokens **Robinhood Chain** (chain ID 4663), centré sur le launchpad **Pons v2**. Site 100 % statique : pas de backend, pas de clé API, tout est lu directement sur la chaîne par JSON-RPC.
+Non-custodial trading terminal for **Robinhood Chain** tokens (chain ID 4663), built around the **Pons v2** launchpad. Fully static site: no backend, no API key — everything is read straight from the chain over JSON-RPC.
 
-## Ce que ça fait
+## Features
 
-- **Pulse** : trois colonnes en direct — nouveaux lancements, courbes les plus avancées, tokens gradués. Chaque colonne a ses **filtres** (market cap, progression, âge, trades, volume, devise, logo, liens, favoris) et son tri ; la colonne se fige quand la souris est dessus.
-- **Vue token** : market cap, progression de la courbe, bougies construites à partir des trades on-chain, trades en direct, ta position, infos et liens.
-- **Achat / vente sur la courbe** depuis ton wallet (MetaMask, Rabby…) : cotation avec frais, taxe créateur et taxe anti-snipe, slippage réglable, achat rapide sur les cartes.
-- **Portfolio** : le compte, c'est ton wallet. Positions, montant investi, vendu et PnL reconstruits depuis tes trades on-chain (≈ 10 derniers jours).
-- **Suivi** : favoris (étoile) et wallets surveillés, avec leurs achats/ventes en direct.
-- **Découvrir** : top pools de la chaîne par volume (DexPaprika, optionnel), avec recherche et filtres.
-- **Barre du bas** : prix de l'ETH (lu dans le pool WETH/USDG), gas, bloc, état de la connexion.
+- **Pulse** — three live columns: New, Final Stretch, Migrated. Each column has its own search, quick-buy amount, slippage preset (P1/P2/P3) and filters (market cap, bonding curve, age, transactions, volume, dev holding, creator tax, quote asset, logo, links, watchlist). A column freezes while the pointer is over it.
+- **Token page** — market cap, bonding-curve progress, candles built from on-chain trades, live trades, your position, token info.
+- **Buy / sell on the curve** from your own wallet (MetaMask, Rabby…), with a quote that includes protocol fee, creator tax and anti-snipe tax.
+- **Wallet & profile** — ETH balance in the header, total balance, profile menu, notification center.
+- **Portfolio** — positions, amount bought/sold and PnL rebuilt from your on-chain trades (roughly the last 10 days).
+- **Trackers** — watchlist and followed wallets with live buy/sell alerts.
+- **Discover** — top pools on the chain by volume (DexPaprika, optional).
+- **Status bar** — ETH price (read from the WETH/USDG pool), gas, block, connection state.
 
-Favoris, wallets suivis, filtres et réglages sont gardés dans le navigateur (pas de serveur, pas de compte e-mail).
+Watchlist, tracked wallets, filters and settings live in the browser (no server, no e-mail account).
 
-## Lancer
+## Run
 
 ```bash
-npx serve .        # ou : python3 -m http.server 8080
+npx serve .        # or: python3 -m http.server 8080
 ```
 
-Puis ouvre l'URL locale. Il faut du `http(s)` (pas `file://`) pour que le wallet s'injecte. Pour le mettre en ligne : GitHub Pages (Settings → Pages → branche `main`, dossier racine).
+Open the local URL. The page must be served over `http(s)` (not `file://`) for the wallet to inject. To publish: GitHub Pages (Settings → Pages → branch `main`, root folder).
 
 ## Config
 
-Tout est en haut de `app.js` (`CFG`) : RPC par défaut `https://rpc.mainnet.chain.robinhood.com` (public, limité en débit — mets un RPC dédié dans Réglages pour un usage sérieux), factory Pons v2, WETH, USDG, pool WETH/USDG utilisé pour le prix de l'ETH.
+Everything is at the top of `app.js` (`CFG`): default RPC `https://rpc.mainnet.chain.robinhood.com` (public and rate-limited — set a dedicated RPC in Settings for serious use), Pons v2 factory, WETH, USDG, and the WETH/USDG pool used for the ETH price. Addresses and signatures come from the Pons developer docs (docs.ponsfamily.com → Developers).
 
-Adresses et signatures tirées de la doc développeur Pons (docs.ponsfamily.com → Developers).
+## Known limits — read before trading
 
-## Limites connues — à lire avant de trader
+- **Order execution has not been tested with real funds.** Start with a tiny amount.
+- The quote reproduces the formula described in the Pons docs; if it drifts from the contract, the transaction reverts (`minTokensOut`) instead of filling at a bad price.
+- ETH launches are treated as native (`msg.value`) when `pairToken` is the zero address or WETH.
+- No execution yet on migrated tokens (Uniswap v4 pools with the Pons hook) or Pons v1 tokens.
+- Tokens quoted in assets other than ETH or USDG (e.g. stock tokens) show market cap and volume in the quote asset, not in USD.
+- Portfolio values tokens at the curve price; for a migrated token that is the last pre-migration price, not the Uniswap price.
+- Pulse covers roughly the last 3 hours of launches; older tokens open through search by address.
 
-- **Jamais testé avec de l'argent réel.** Le code a été vérifié contre une chaîne simulée, pas contre le mainnet. Commence par un montant minuscule.
-- La cotation reproduit la formule décrite dans la doc Pons ; si elle s'écarte du contrat, la transaction échoue (`minTokensOut`) plutôt que de passer à un mauvais prix.
-- Les lancements en ETH sont traités comme natifs (`msg.value`) quand `pairToken` vaut l'adresse zéro ou WETH.
-- Pas encore d'exécution sur les tokens gradués (pools Uniswap v4 avec hook Pons) ni sur les tokens Pons v1.
-- Le portfolio valorise les tokens au prix de la courbe ; pour un token gradué c'est le dernier prix avant graduation, pas le prix Uniswap.
-- La fenêtre de Pulse couvre les ~3 dernières heures de lancements ; un token plus ancien s'ouvre via la recherche par adresse.
+## Credits
 
-## Crédits
-
-Graphiques : [Lightweight Charts](https://github.com/tradingview/lightweight-charts) (Apache-2.0, voir `vendor/`). Projet indépendant, non affilié à Robinhood Markets, Inc. ni à Pons Labs.
+Charts: [Lightweight Charts](https://github.com/tradingview/lightweight-charts) (Apache-2.0, see `vendor/`). Independent project, not affiliated with Robinhood Markets, Inc. or Pons Labs.

@@ -1,104 +1,100 @@
 <!DOCTYPE html>
-<html lang="fr">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>M98 Terminal — Robinhood Chain</title>
-<meta name="description" content="Terminal de trading non-custodial pour les tokens Robinhood Chain (launchpad Pons). Données lues directement sur la chaîne via RPC.">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2306070b'/%3E%3Cpath d='M6 23 11.5 9 16 17.5 20.5 9 26 23' fill='none' stroke='%232fe38a' stroke-width='3.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<meta name="description" content="Non-custodial trading terminal for Robinhood Chain tokens (Pons launchpad). All data is read straight from the chain over RPC.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23f2f3f5'/%3E%3Cpath d='M7 23V9l9 9 9-9v14' fill='none' stroke='%2306070b' stroke-width='3.4' stroke-linejoin='round' stroke-linecap='round'/%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="styles.css">
 </head>
 <body>
 <header class="top">
   <a class="brand" href="#pulse" aria-label="M98 Terminal">
-    <svg viewBox="0 0 32 32" width="26" height="26" aria-hidden="true"><rect width="32" height="32" rx="8" fill="#101114" stroke="#22242d"/><path d="M6 23 11.5 9 16 17.5 20.5 9 26 23" fill="none" stroke="#2fe38a" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-    <b>M98</b><span>Terminal</span>
+    <svg viewBox="0 0 32 32" width="24" height="24" aria-hidden="true"><rect width="32" height="32" rx="7" fill="#f2f3f5"/><path d="M7 23V9l9 9 9-9v14" fill="none" stroke="#06070b" stroke-width="3.4" stroke-linejoin="round" stroke-linecap="round"/></svg>
+    <b>M98</b>
   </a>
   <nav class="nav">
-    <a href="#markets" data-nav="markets">Découvrir</a>
+    <a href="#markets" data-nav="markets">Discover</a>
     <a href="#pulse" data-nav="pulse">Pulse</a>
-    <a href="#track" data-nav="track">Suivi</a>
+    <a href="#track" data-nav="track">Trackers</a>
     <a href="#portfolio" data-nav="portfolio">Portfolio</a>
   </nav>
+  <div class="spacer"></div>
   <form class="search" id="searchForm">
-    <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
-    <input id="searchInput" placeholder="Chercher par nom ou adresse" autocomplete="off" spellcheck="false">
+    <span class="i" data-i="search"></span>
+    <input id="searchInput" placeholder="Search by token or address" autocomplete="off" spellcheck="false">
     <kbd>/</kbd>
     <div class="results" id="searchResults" hidden></div>
   </form>
-  <div class="spacer"></div>
-  <div class="chain"><i></i>Robinhood Chain</div>
-  <div class="acct">
-    <button class="btn primary" id="walletBtn">Connecter</button>
-    <div class="menu" id="acctMenu" hidden></div>
-  </div>
+  <div class="acct" id="acct"></div>
 </header>
 
-<div class="ticker" id="ticker"><span class="muted">En attente des trades…</span></div>
+<div class="strip">
+  <div class="modes" id="stripModes">
+    <button data-strip="watch" title="Watchlist"><span class="i" data-i="star"></span></button>
+    <button data-strip="pos" title="Open positions"><span class="i" data-i="chart"></span></button>
+    <button data-strip="recent" title="Recently viewed"><span class="i" data-i="history"></span></button>
+  </div>
+  <div class="chipsrow" id="stripItems"></div>
+</div>
 
 <main id="view-pulse" class="view">
-  <div class="toolbar">
-    <h1>Pulse</h1>
-    <span class="muted small" id="pulseSub">lancements Pons v2 en direct</span>
-    <div class="spacer"></div>
-    <label class="mini" title="Montant envoyé par le bouton d'achat rapide">⚡ Achat rapide <input id="quickIn" inputmode="decimal"> ETH</label>
-    <label class="mini" title="Slippage maximum">Slippage <input id="slipIn" inputmode="decimal"> %</label>
-  </div>
   <div class="cols">
     <section class="col" data-col="new">
-      <header><h2>Nouveaux</h2><span class="count" id="cNew">0</span><span class="paused" hidden>en pause</span><button class="fbtn" data-filter="new">Filtres<b></b></button></header>
-      <div class="cards" id="colNew"><div class="empty">Lecture de la chaîne…</div></div>
+      <header><h2>New</h2><span class="paused" hidden>Paused</span><div class="ctl" data-ctl="new"></div></header>
+      <div class="cards" id="colNew"><div class="empty">Reading the chain…</div></div>
     </section>
     <section class="col" data-col="hot">
-      <header><h2>En montée</h2><span class="count" id="cHot">0</span><span class="paused" hidden>en pause</span><button class="fbtn" data-filter="hot">Filtres<b></b></button></header>
-      <div class="cards" id="colHot"><div class="empty">Lecture de la chaîne…</div></div>
+      <header><h2>Final Stretch</h2><span class="paused" hidden>Paused</span><div class="ctl" data-ctl="hot"></div></header>
+      <div class="cards" id="colHot"><div class="empty">Reading the chain…</div></div>
     </section>
     <section class="col" data-col="grad">
-      <header><h2>Gradués</h2><span class="count" id="cGrad">0</span><span class="paused" hidden>en pause</span><button class="fbtn" data-filter="grad">Filtres<b></b></button></header>
-      <div class="cards" id="colGrad"><div class="empty">Lecture de la chaîne…</div></div>
+      <header><h2>Migrated</h2><span class="paused" hidden>Paused</span><div class="ctl" data-ctl="grad"></div></header>
+      <div class="cards" id="colGrad"><div class="empty">Reading the chain…</div></div>
     </section>
   </div>
 </main>
 
 <main id="view-markets" class="view page" hidden>
   <div class="toolbar">
-    <h1>Découvrir</h1><span class="muted small">pools Robinhood Chain par volume 24 h · source DexPaprika</span>
+    <h1>Discover</h1><span class="muted">Robinhood Chain pools by 24h volume · data from DexPaprika</span>
     <div class="spacer"></div>
-    <label class="mini">Recherche <input id="mkQ" class="wide" placeholder="symbole"></label>
-    <label class="mini">Liquidité min $ <input id="mkLiq" inputmode="decimal"></label>
-    <label class="mini">DEX <select id="mkDex"><option value="">Tous</option></select></label>
+    <input class="field" id="mkQ" placeholder="Search symbol">
+    <input class="field sm" id="mkLiq" inputmode="decimal" placeholder="Min liquidity $">
+    <select class="field" id="mkDex"><option value="">All DEXes</option></select>
   </div>
   <div class="tablewrap"><table class="tbl" id="marketsTbl">
-    <thead><tr><th>Paire</th><th>DEX</th><th class="r">Prix</th><th class="r">5 min</th><th class="r">1 h</th><th class="r">24 h</th><th class="r">Volume 24 h</th><th class="r">Liquidité</th><th class="r">Tx 24 h</th></tr></thead>
-    <tbody><tr><td colspan="9" class="empty">Chargement…</td></tr></tbody>
+    <thead><tr><th>Pair</th><th>DEX</th><th class="r">Price</th><th class="r">5m</th><th class="r">1h</th><th class="r">24h</th><th class="r">Volume 24h</th><th class="r">Liquidity</th><th class="r">Txns 24h</th></tr></thead>
+    <tbody><tr><td colspan="9" class="empty">Loading…</td></tr></tbody>
   </table></div>
 </main>
 
 <main id="view-track" class="view page" hidden>
-  <div class="toolbar"><h1>Suivi</h1><span class="muted small">tes favoris et les wallets que tu surveilles — gardés dans ce navigateur</span></div>
+  <div class="toolbar"><h1>Trackers</h1><span class="muted">Your watchlist and the wallets you follow — stored in this browser</span></div>
   <div class="two">
     <div class="tablewrap">
-      <div class="tablehead"><h2>Favoris</h2><small>clique l'étoile d'un token pour l'ajouter</small></div>
-      <table class="tbl"><thead><tr><th>Token</th><th class="r">Market cap</th><th class="r">Courbe</th><th class="r">Trades</th><th></th></tr></thead><tbody id="favTbl"></tbody></table>
+      <div class="tablehead"><h2>Watchlist</h2><small>star a token to add it</small></div>
+      <table class="tbl"><thead><tr><th>Token</th><th class="r">Market cap</th><th class="r">Curve</th><th class="r">Txns</th><th></th></tr></thead><tbody id="favTbl"></tbody></table>
     </div>
     <div class="tablewrap">
-      <div class="tablehead"><h2>Wallets suivis</h2>
-        <form id="trackForm" class="inline"><input id="trackAddr" placeholder="0x… adresse du wallet" spellcheck="false"><input id="trackName" placeholder="nom (optionnel)" maxlength="24"><button class="btn">Ajouter</button></form>
+      <div class="tablehead"><h2>Wallets</h2>
+        <form id="trackForm" class="inline"><input class="field" id="trackAddr" placeholder="0x… wallet address" spellcheck="false"><input class="field sm" id="trackName" placeholder="Label" maxlength="24"><button class="btn">Add wallet</button></form>
       </div>
       <div id="trackList" class="chips"></div>
-      <table class="tbl"><thead><tr><th>Âge</th><th>Wallet</th><th>Type</th><th>Token</th><th class="r">Montant</th></tr></thead><tbody id="trackTbl"></tbody></table>
+      <table class="tbl"><thead><tr><th>Age</th><th>Wallet</th><th>Side</th><th>Token</th><th class="r">Amount</th></tr></thead><tbody id="trackTbl"></tbody></table>
     </div>
   </div>
 </main>
 
 <main id="view-portfolio" class="view page" hidden>
-  <div class="toolbar"><h1>Portfolio</h1><span class="muted small" id="pfSub">positions sur les courbes Pons, reconstruites depuis la chaîne</span><div class="spacer"></div><button class="btn" id="pfRefresh">Actualiser</button></div>
+  <div class="toolbar"><h1>Portfolio</h1><span class="muted">Positions on Pons curves, rebuilt from your on-chain trades</span><div class="spacer"></div><button class="btn" id="pfRefresh">Refresh</button></div>
   <div class="kpis" id="pfKpis"></div>
   <div class="tablewrap"><table class="tbl">
-    <thead><tr><th>Token</th><th class="r">Solde</th><th class="r">Valeur</th><th class="r">Investi</th><th class="r">Vendu</th><th class="r">PnL</th><th></th></tr></thead>
-    <tbody id="pfTbl"><tr><td colspan="7" class="empty">Connecte ton wallet pour voir tes positions.</td></tr></tbody>
+    <thead><tr><th>Token</th><th class="r">Balance</th><th class="r">Value</th><th class="r">Bought</th><th class="r">Sold</th><th class="r">PnL</th><th></th></tr></thead>
+    <tbody id="pfTbl"></tbody>
   </table></div>
 </main>
 
@@ -112,8 +108,8 @@
     </div>
     <div class="tk-trades">
       <table class="tbl">
-        <thead><tr><th>Âge</th><th>Type</th><th class="r">Montant</th><th class="r">Tokens</th><th class="r">MC</th><th class="r">Trader</th></tr></thead>
-        <tbody id="tkTrades"><tr><td colspan="6" class="empty">—</td></tr></tbody>
+        <thead><tr><th>Age</th><th>Side</th><th class="r">Amount</th><th class="r">Tokens</th><th class="r">MC</th><th class="r">Trader</th></tr></thead>
+        <tbody id="tkTrades"></tbody>
       </table>
     </div>
   </div>
@@ -125,37 +121,50 @@
 </main>
 
 <footer class="bar">
-  <button class="ic" id="settingsBtn" title="Réglages"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-2.9 1.2V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-2.9-1.2l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1A1.7 1.7 0 0 0 4.6 15H4a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.2-2.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1A1.7 1.7 0 0 0 11 4.1V4a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 2.9 1.2l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0 1.2 2.9h.1a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
-  <a class="ic" href="#portfolio" title="Portfolio">Portfolio</a>
-  <a class="ic" href="#track" title="Suivi">Suivi</a>
+  <button class="ic" id="settingsBtn" title="Settings"><span class="i" data-i="gear"></span></button>
+  <a class="ic" href="#portfolio"><span class="i" data-i="wallet"></span>Portfolio</a>
+  <a class="ic" href="#track"><span class="i" data-i="star"></span>Trackers</a>
   <span class="sep"></span>
-  <span class="q" title="Prix de l'ETH, lu on-chain dans le pool WETH/USDG"><i class="eth"></i>ETH <b id="ethUsd">—</b></span>
-  <span class="q" title="Prix du gas"><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 21V5a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v16M3 21h12M14 9h3a2 2 0 0 1 2 2v6a1.5 1.5 0 0 0 3 0V8l-3-3"/></svg><b id="gasTxt">—</b></span>
-  <span class="q" title="Lancements / trades vus depuis l'ouverture"><b id="statTxt">—</b></span>
+  <span class="q" title="ETH price, read on-chain from the WETH/USDG pool"><i class="eth"></i><b id="ethUsd">—</b></span>
+  <span class="q" title="Gas price"><span class="i" data-i="gas"></span><b id="gasTxt">—</b></span>
+  <span class="q muted" id="statTxt"></span>
   <div class="spacer"></div>
-  <span class="q muted" id="blockTxt">bloc —</span>
-  <span class="status" id="rpcPill" title="État du RPC"><i></i><span id="rpcTxt">connexion…</span></span>
+  <span class="q muted" id="blockTxt"></span>
+  <span class="status" id="rpcPill"><i></i><span id="rpcTxt">Connecting…</span></span>
   <a class="ic" href="https://github.com/M98product/terminal#readme" target="_blank" rel="noopener">Docs</a>
-  <span class="ic muted" title="Interface non-custodiale et expérimentale : tu signes chaque transaction dans ton wallet. Non affilié à Robinhood Markets, Inc. ni à Pons Labs. Les memecoins sont très risqués.">ⓘ Risques</span>
+  <span class="ic muted" title="Experimental, non-custodial interface: you sign every transaction in your own wallet. Not affiliated with Robinhood Markets, Inc. or Pons Labs. Memecoins are extremely risky.">Risk notice</span>
 </footer>
 
 <div class="modal" id="settings" hidden>
   <div class="sheet">
-    <h3>Réglages</h3>
-    <label>URL du RPC<input id="setRpc" spellcheck="false"></label>
-    <label class="chk"><input id="setLogos" type="checkbox"> Afficher les logos des tokens (chargés depuis l'URL fournie par le créateur)</label>
-    <label class="chk"><input id="setSound" type="checkbox"> Notification quand un wallet suivi trade</label>
-    <p class="muted small">Le RPC public est limité en débit. Pour un usage intensif, mets ici l'URL d'un fournisseur (Chainstack, Alchemy…). Interface non-custodiale et expérimentale : tu signes chaque transaction dans ton wallet. Non affilié à Robinhood Markets, Inc. ni à Pons Labs.</p>
-    <div class="row"><button class="btn ghost" data-close>Annuler</button><button class="btn primary" id="setSave">Enregistrer</button></div>
+    <h3>Settings</h3>
+    <label>RPC URL<input id="setRpc" spellcheck="false"></label>
+    <div class="fgrid three">
+      <label>P1 slippage %<input id="setP0" inputmode="decimal"></label>
+      <label>P2 slippage %<input id="setP1" inputmode="decimal"></label>
+      <label>P3 slippage %<input id="setP2" inputmode="decimal"></label>
+    </div>
+    <label class="chk"><input id="setLogos" type="checkbox"> Show token logos (loaded from the URL set by each token's creator)</label>
+    <label class="chk"><input id="setNotif" type="checkbox"> Pop-up alert when a tracked wallet trades</label>
+    <p class="muted">The public RPC is rate-limited; for heavy use, paste a provider URL (Chainstack, Alchemy…). Experimental, non-custodial interface: you sign every transaction in your own wallet. Not affiliated with Robinhood Markets, Inc. or Pons Labs.</p>
+    <div class="row"><button class="btn ghost" data-close>Cancel</button><button class="btn primary" id="setSave">Save</button></div>
   </div>
 </div>
 
 <div class="modal" id="filters" hidden>
   <div class="sheet">
-    <h3>Filtres</h3>
+    <h3>Filters</h3>
     <div class="seg" id="fTabs"></div>
     <div class="fgrid" id="fBody"></div>
-    <div class="row"><button class="btn ghost" id="fReset">Réinitialiser</button><div class="spacer"></div><button class="btn ghost" data-close>Fermer</button><button class="btn primary" id="fApply">Appliquer</button></div>
+    <div class="row"><button class="btn ghost" id="fReset">Reset</button><div class="spacer"></div><button class="btn ghost" data-close>Close</button><button class="btn primary" id="fApply">Apply</button></div>
+  </div>
+</div>
+
+<div class="modal" id="notes" hidden>
+  <div class="sheet">
+    <h3>Notifications</h3>
+    <div id="notesBody"></div>
+    <div class="row"><button class="btn ghost" id="notesClear">Clear all</button><div class="spacer"></div><button class="btn" data-close>Close</button></div>
   </div>
 </div>
 
