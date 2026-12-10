@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>M98 Terminal — Robinhood Chain</title>
+<meta name="description" content="Terminal de trading non-custodial pour les tokens Robinhood Chain (launchpad Pons). Données lues directement sur la chaîne via RPC.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="#pulse"><span class="mark"></span><b>M98</b><span>TERMINAL</span></a>
+  <nav class="nav">
+    <a href="#pulse" data-nav="pulse">Pulse</a>
+    <a href="#markets" data-nav="markets">Marchés</a>
+  </nav>
+  <form class="search" id="searchForm">
+    <input id="searchInput" placeholder="Adresse du token (0x…)" autocomplete="off" spellcheck="false">
+  </form>
+  <div class="spacer"></div>
+  <div class="pill" id="rpcPill" title="État du RPC"><i class="dot"></i><span id="rpcTxt">connexion…</span></div>
+  <div class="pill" id="ethPill" title="Prix ETH (pool WETH/USDG on-chain)">ETH <b id="ethUsd">—</b></div>
+  <button class="btn ghost" id="settingsBtn" title="Réglages">Réglages</button>
+  <button class="btn primary" id="walletBtn">Connecter</button>
+</header>
+
+<div class="ticker" id="ticker"><span class="muted">En attente des trades…</span></div>
+
+<main id="view-pulse" class="view">
+  <section class="col">
+    <header><h2>Nouveaux</h2><span class="count" id="cNew">0</span><small>derniers lancements</small></header>
+    <div class="cards" id="colNew"><div class="empty">Lecture de la chaîne…</div></div>
+  </section>
+  <section class="col">
+    <header><h2>En montée</h2><span class="count" id="cHot">0</span><small>les plus avancés sur la courbe</small></header>
+    <div class="cards" id="colHot"><div class="empty">Lecture de la chaîne…</div></div>
+  </section>
+  <section class="col">
+    <header><h2>Gradués</h2><span class="count" id="cGrad">0</span><small>passés sur Uniswap v4</small></header>
+    <div class="cards" id="colGrad"><div class="empty">Lecture de la chaîne…</div></div>
+  </section>
+</main>
+
+<main id="view-markets" class="view" hidden>
+  <div class="tablewrap">
+    <div class="tablehead"><h2>Pools Robinhood Chain</h2><small>classés par volume 24 h · source DexPaprika</small></div>
+    <table class="tbl" id="marketsTbl">
+      <thead><tr><th>Paire</th><th>DEX</th><th class="r">Prix</th><th class="r">5 min</th><th class="r">1 h</th><th class="r">24 h</th><th class="r">Volume 24 h</th><th class="r">Liquidité</th><th class="r">Tx 24 h</th></tr></thead>
+      <tbody><tr><td colspan="9" class="empty">Chargement…</td></tr></tbody>
+    </table>
+  </div>
+</main>
+
+<main id="view-token" class="view" hidden>
+  <div class="tk-main">
+    <div class="tk-head" id="tkHead"></div>
+    <div class="tk-chart">
+      <div class="ivs" id="ivs"></div>
+      <div id="chart"></div>
+      <div class="chart-note" id="chartNote"></div>
+    </div>
+    <div class="tk-trades">
+      <table class="tbl">
+        <thead><tr><th>Âge</th><th>Type</th><th class="r">Montant</th><th class="r">Tokens</th><th class="r">MC</th><th class="r">Trader</th></tr></thead>
+        <tbody id="tkTrades"><tr><td colspan="6" class="empty">—</td></tr></tbody>
+      </table>
+    </div>
+  </div>
+  <aside class="tk-side">
+    <div class="panel" id="tradePanel"></div>
+    <div class="panel" id="infoPanel"></div>
+  </aside>
+</main>
+
+<div class="modal" id="settings" hidden>
+  <div class="sheet">
+    <h3>Réglages</h3>
+    <label>URL du RPC<input id="setRpc" spellcheck="false"></label>
+    <label>Slippage max (%)<input id="setSlip" type="number" min="0.1" max="50" step="0.1"></label>
+    <label>Montant du quick-buy (ETH)<input id="setQuick" type="number" min="0.0001" step="0.001"></label>
+    <label class="chk"><input id="setLogos" type="checkbox"> Afficher les logos des tokens (chargés depuis l'URL fournie par le créateur)</label>
+    <p class="muted small">Le RPC public est limité en débit. Pour un usage intensif, mets ici l'URL d'un fournisseur (Chainstack, Alchemy, etc.). Les réglages sont gardés dans ce navigateur.</p>
+    <div class="row"><button class="btn ghost" id="setCancel">Annuler</button><button class="btn primary" id="setSave">Enregistrer</button></div>
+  </div>
+</div>
+
+<div class="toasts" id="toasts"></div>
+<footer class="foot">Interface non-custodiale et expérimentale — tu signes chaque transaction dans ton wallet. Non affilié à Robinhood Markets, Inc. ni à Pons Labs. Les memecoins sont très risqués.</footer>
+
+<script src="vendor/lightweight-charts.standalone.production.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
