@@ -102,18 +102,16 @@
   <div class="tk-main">
     <div class="tk-head" id="tkHead"></div>
     <div class="tk-chart">
-      <div class="ivs" id="ivs"></div>
-      <div id="chart"></div>
-      <div class="chart-note" id="chartNote"></div>
+      <div class="cbar" id="cbar"></div>
+      <div class="cwrap"><div class="legend" id="legend"></div><div id="chart"></div><div class="chart-note" id="chartNote"></div></div>
     </div>
-    <div class="tk-trades">
-      <table class="tbl">
-        <thead><tr><th>Age</th><th>Side</th><th class="r">Amount</th><th class="r">Tokens</th><th class="r">MC</th><th class="r">Trader</th></tr></thead>
-        <tbody id="tkTrades"></tbody>
-      </table>
+    <div class="tk-bottom">
+      <div class="btabs" id="btabs"></div>
+      <div class="tk-trades"><table class="tbl"><thead id="tkTh"></thead><tbody id="tkTrades"></tbody></table></div>
     </div>
   </div>
   <aside class="tk-side">
+    <div class="volbox" id="volBox"></div>
     <div class="panel" id="tradePanel"></div>
     <div class="panel" id="posPanel" hidden></div>
     <div class="panel" id="infoPanel"></div>
@@ -125,11 +123,9 @@
   <a class="ic" href="#portfolio"><span class="i" data-i="wallet"></span>Portfolio</a>
   <a class="ic" href="#track"><span class="i" data-i="star"></span>Trackers</a>
   <span class="sep"></span>
-  <span class="q" title="ETH price, read on-chain from the WETH/USDG pool"><i class="eth"></i><b id="ethUsd">—</b></span>
+  <span class="q" title="ETH price, read on-chain from the WETH/USDG pool"><span class="i" data-i="eth"></span><b id="ethUsd">—</b></span>
   <span class="q" title="Gas price"><span class="i" data-i="gas"></span><b id="gasTxt">—</b></span>
-  <span class="q muted" id="statTxt"></span>
   <div class="spacer"></div>
-  <span class="q muted" id="blockTxt"></span>
   <span class="status" id="rpcPill"><i></i><span id="rpcTxt">Connecting…</span></span>
   <a class="ic" href="https://github.com/M98product/terminal#readme" target="_blank" rel="noopener">Docs</a>
   <span class="ic muted" title="Experimental, non-custodial interface: you sign every transaction in your own wallet. Not affiliated with Robinhood Markets, Inc. or Pons Labs. Memecoins are extremely risky.">Risk notice</span>
@@ -139,11 +135,6 @@
   <div class="sheet">
     <h3>Settings</h3>
     <label>RPC URL<input id="setRpc" spellcheck="false"></label>
-    <div class="fgrid three">
-      <label>P1 slippage %<input id="setP0" inputmode="decimal"></label>
-      <label>P2 slippage %<input id="setP1" inputmode="decimal"></label>
-      <label>P3 slippage %<input id="setP2" inputmode="decimal"></label>
-    </div>
     <label class="chk"><input id="setLogos" type="checkbox"> Show token logos (loaded from the URL set by each token's creator)</label>
     <label class="chk"><input id="setNotif" type="checkbox"> Pop-up alert when a tracked wallet trades</label>
     <p class="muted">The public RPC is rate-limited; for heavy use, paste a provider URL (Chainstack, Alchemy…). Experimental, non-custodial interface: you sign every transaction in your own wallet. Not affiliated with Robinhood Markets, Inc. or Pons Labs.</p>
@@ -157,6 +148,16 @@
     <div class="seg" id="fTabs"></div>
     <div class="fgrid" id="fBody"></div>
     <div class="row"><button class="btn ghost" id="fReset">Reset</button><div class="spacer"></div><button class="btn ghost" data-close>Close</button><button class="btn primary" id="fApply">Apply</button></div>
+  </div>
+</div>
+
+<div class="modal" id="tset" hidden>
+  <div class="sheet ts">
+    <div class="sh"><h3>Trading Settings</h3><button class="icb" data-close title="Close">✕</button></div>
+    <div class="seg" id="tsPre"></div>
+    <div class="seg" id="tsSide"></div>
+    <div id="tsBody"></div>
+    <button class="btn block" id="tsDone">Done</button>
   </div>
 </div>
 

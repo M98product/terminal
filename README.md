@@ -5,7 +5,8 @@ Non-custodial trading terminal for **Robinhood Chain** tokens (chain ID 4663), b
 ## Features
 
 - **Pulse** — three live columns: New, Final Stretch, Migrated. Each column has its own search, quick-buy amount, slippage preset (P1/P2/P3) and filters (market cap, bonding curve, age, transactions, volume, dev holding, creator tax, quote asset, logo, links, watchlist). A column freezes while the pointer is over it.
-- **Token page** — market cap, bonding-curve progress, candles built from on-chain trades, live trades, your position, token info.
+- **Token page** — TradingView Lightweight Charts candles built from on-chain trades (intervals, USD / quote asset, market cap / price, log scale, volume, ATH line, dev and own-trade markers), 5-minute activity, Trades / Holders / Top Traders tabs, your bought / sold / holding / PnL, token info tiles.
+- **Trading settings** — three presets, each with separate buy and sell settings: slippage, gas (auto or custom gwei), max gas, max creator tax, max anti-snipe tax. Orders that break a limit are refused before you sign.
 - **Buy / sell on the curve** from your own wallet (MetaMask, Rabby…), with a quote that includes protocol fee, creator tax and anti-snipe tax.
 - **Wallet & profile** — ETH balance in the header, total balance, profile menu, notification center.
 - **Portfolio** — positions, amount bought/sold and PnL rebuilt from your on-chain trades (roughly the last 10 days).
@@ -33,6 +34,8 @@ Everything is at the top of `app.js` (`CFG`): default RPC `https://rpc.mainnet.c
 - The quote reproduces the formula described in the Pons docs; if it drifts from the contract, the transaction reverts (`minTokensOut`) instead of filling at a bad price.
 - ETH launches are treated as native (`msg.value`) when `pairToken` is the zero address or WETH.
 - No execution yet on migrated tokens (Uniswap v4 pools with the Pons hook) or Pons v1 tokens.
+- Holders and Top Traders are estimated from curve trades only; wallet-to-wallet transfers are not counted.
+- The chart is TradingView's open-source Lightweight Charts. The full TradingView Advanced Charts library (drawing tools, indicators) needs a licence granted by TradingView and is not bundled.
 - Tokens quoted in assets other than ETH or USDG (e.g. stock tokens) show market cap and volume in the quote asset, not in USD.
 - Portfolio values tokens at the curve price; for a migrated token that is the last pre-migration price, not the Uniswap price.
 - Pulse covers roughly the last 3 hours of launches; older tokens open through search by address.

@@ -27,8 +27,9 @@ const TOPIC = {
   sell: '0x8113d738abdcb6b38357e9d53a54a7157861a09031b453651f0fe7fe151f59df',
 };
 
+function mkPre(s) { return { buy: { slip: s, gasMode: 'auto', gas: '', maxGas: '', maxTax: '', maxSnipe: '' }, sell: { slip: s, gasMode: 'auto', gas: '', maxGas: '' } }; }
 const S = {
-  rpc: CFG.rpcDefault, presets: [5, 10, 20], preset: 0, logos: true, notif: true, strip: 'watch',
+  rpc: CFG.rpcDefault, presets: [mkPre(5), mkPre(10), mkPre(20)], preset: 0, logos: true, notif: true, strip: 'watch',
   cols: { new: { q: '', amt: 0.01, pre: 0 }, hot: { q: '', amt: 0.01, pre: 0 }, grad: { q: '' } },
   head: 0, headTs: 0, rate: 10, cursor: 0, lat: 0, gas: null, ethUsd: null, noBatch: false, busy: false, ready: false, tradeCount: 0,
   launches: new Map(), byToken: new Map(), grads: [], pairs: new Map(),
@@ -55,7 +56,10 @@ const ICON = {
   logout: P('<path d="M10 4H5v16h5M14 8l4 4-4 4M18 12H9"/>'),
   copy: P('<path d="M9 9h11v11H9zM5 15V4h11"/>'),
   globe: P('<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3.2 3 14.8 0 18M12 3c-3 3.2-3 14.8 0 18"/>'),
-  x: P('<path d="M4 4l16 16M20 4 4 20"/>'),
+  x: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z"/></svg>',
+  eth: '<svg viewBox="0 0 32 32"><circle cx="16" cy="16" r="16" fill="#627EEA"/><g fill="#FFF"><path fill-opacity=".602" d="M16.498 4v8.87l7.497 3.35z"/><path d="M16.498 4 9 16.22l7.498-3.35z"/><path fill-opacity=".602" d="M16.498 21.968v6.027L24 17.616z"/><path d="M16.498 27.995v-6.028L9 17.616z"/><path fill-opacity=".2" d="m16.498 20.573 7.497-4.353-7.497-3.348z"/><path fill-opacity=".602" d="m9 16.22 7.498 4.353v-7.701z"/></g></svg>',
+  sliders: P('<path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/>'),
+  pct: P('<path d="M19 5 5 19"/><circle cx="7" cy="7" r="2.5"/><circle cx="17" cy="17" r="2.5"/>'),
   send: P('<path d="M21 3 3 10.5l6.5 2.5L12 20z"/>'),
   swap: P('<path d="M7 4v16l-3-3M17 20V4l3 3"/>'),
   gas: P('<path d="M4 21V5a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v16M3 21h12M14 9h3a2 2 0 0 1 2 2v6a1.5 1.5 0 0 0 3 0V8l-3-3M7 7h4v3H7z"/>'),
@@ -181,7 +185,9 @@ function pairMeta(addr) {
 }
 async function loadPair(a) {
   const [s, d] = await batch([call(a, SEL.symbol), call(a, SEL.decimals)]);
-  const p = S.pairs.get(a); p.sym = clean(decStr(s), 10) || '?'; p.dec = d ? Number(W(d, 0)) : 18; p.pending = false;
+  const p = S.pairs.get(a);
+  if (s == null && (p.tries = (p.tries || 0) + 1) < 5) { setTimeout(() => loadPair(a), 3000 * p.tries); return; }   // rate-limited: try again
+  p.sym = clean(decStr(s), 10) || short(a); p.dec = d ? Number(W(d, 0)) : 18; p.pending = false;
 }
 const pairUsd = p => p.native ? S.ethUsd : p.usd;
 const tsOf = (bn, log) => log && log.blockTimestamp ? Number(log.blockTimestamp) : S.headTs - (S.head - bn) / S.rate;
@@ -378,9 +384,7 @@ function setRpc(ok, msg) {
   const p = $('rpcPill'); p.className = 'status ' + (ok ? 'ok' : 'bad');
   $('rpcTxt').textContent = ok ? 'Connection is stable' : 'RPC unreachable';
   p.title = ok ? `${S.rpc} · ${S.lat} ms` : (msg || '') + ' — ' + S.rpc;
-  $('blockTxt').textContent = S.head ? 'Block ' + S.head.toLocaleString('en-US') : '';
   $('gasTxt').textContent = S.gas != null ? compact(S.gas, 3) + ' gwei' : '—';
-  $('statTxt').textContent = S.ready ? `${S.launches.size} tokens · ${S.tradeCount.toLocaleString('en-US')} trades` : '';
 }
 
 /* ---------- filters & column controls ---------- */
@@ -445,13 +449,13 @@ function buildCtl() {
   document.querySelectorAll('[data-ctl]').forEach(box => {
     const c = box.dataset.ctl, st = S.cols[c];
     box.innerHTML = `<input class="cq" data-cq="${c}" placeholder="Search" spellcheck="false">` +
-      (c !== 'grad' ? `<div class="grp" title="Quick-buy amount and slippage preset">${ic('bolt')}<input data-camt="${c}" inputmode="decimal" value="${st.amt}"><i class="eth"></i><span class="dv"></span>${[0, 1, 2].map(i => `<button class="pp" data-cpre="${c}:${i}">P${i + 1}</button>`).join('')}</div>` : '') +
+      (c !== 'grad' ? `<div class="grp" title="Quick-buy amount and slippage preset">${ic('bolt')}<input data-camt="${c}" inputmode="decimal" value="${st.amt}">${ic('eth')}<span class="dv"></span>${[0, 1, 2].map(i => `<button class="pp" data-cpre="${c}:${i}">P${i + 1}</button>`).join('')}<button class="pp" data-act="tset" data-col="${c}" title="Trading settings">${ic('sliders')}</button></div>` : '') +
       `<button class="icb" data-filter="${c}" title="Filters">${ic('filter')}</button>`;
   });
   ctlState();
 }
 function ctlState() {
-  document.querySelectorAll('[data-cpre]').forEach(b => { const [c, i] = b.dataset.cpre.split(':'); b.classList.toggle('on', S.cols[c].pre === +i); b.title = `Slippage ${S.presets[+i]}%`; });
+  document.querySelectorAll('[data-cpre]').forEach(b => { const [c, i] = b.dataset.cpre.split(':'); b.classList.toggle('on', S.cols[c].pre === +i); b.title = `Preset ${+i + 1} · slippage ${S.presets[+i].buy.slip}%`; });
   document.querySelectorAll('[data-filter]').forEach(b => b.classList.toggle('dot', fCount(S.filters[b.dataset.filter]) > 0));
 }
 const saveCols = () => store('m98cols', { new: { amt: S.cols.new.amt, pre: S.cols.new.pre }, hot: { amt: S.cols.hot.amt, pre: S.cols.hot.pre } });
@@ -491,7 +495,7 @@ function cardOf(L, col) {
       <div class="m"><span class="age">${fmtAge(L.ts)}</span>${linksHtml(L)}<span class="st" title="Unique traders seen">${ic('users')}${L.traders.size}</span><span class="st" title="${L.nb} buys / ${L.ns} sells">${ic('swap')}${L.n}</span></div>
       <div class="dev"><a href="${CFG.explorer}/address/${L.deployer}" target="_blank" rel="noopener" title="Creator">${short(L.deployer)}</a></div>
       <div class="badges">${dh}${tax}<span class="bd a" title="Bonding curve progress">${(pr * 100).toFixed(0)}%</span><span class="bd">${esc(p.sym)}</span></div>`,
-    rt: `<div class="vm"><span><i>V</i>${volText(L)}</span><span><i>MC</i><span class="mc">${mcText(L)}</span></span></div>${!done && p.native && st.amt > 0 ? `<button class="qb" data-qb="${L.token}" data-col="${col}" title="Quick buy · slippage ${S.presets[st.pre]}%">${ic('bolt')}${st.amt} ETH</button>` : '<span></span>'}<i class="pg" style="width:${(pr * 100).toFixed(1)}%"></i>`,
+    rt: `<div class="vm"><span><i>V</i>${volText(L)}</span><span><i>MC</i><span class="mc">${mcText(L)}</span></span></div>${!done && p.native && st.amt > 0 ? `<button class="qb" data-qb="${L.token}" data-col="${col}" title="Quick buy · slippage ${S.presets[st.pre].buy.slip}%">${ic('bolt')}${st.amt} ETH</button>` : '<span></span>'}<i class="pg" style="width:${(pr * 100).toFixed(1)}%"></i>`,
   };
 }
 function gradCard(g) {
@@ -542,7 +546,7 @@ function renderAcct() {
   const key = S.account + '|' + (S.ethBal ?? '') + '|' + S.unread;
   if (box._key === key) return; box._key = key;
   const open = [...box.querySelectorAll('.menu')].find(m => !m.hidden)?.id;
-  box.html = `<button class="bal" id="balBtn" title="Wallet balance">${ic('wallet')}<i class="eth"></i>${S.ethBal != null ? compact(toNum(S.ethBal, 18), 3) : '—'}<span class="i chev">${ICON.chev}</span></button>
+  box.html = `<button class="bal" id="balBtn" title="Wallet balance">${ic('wallet')}${ic('eth')}${S.ethBal != null ? compact(toNum(S.ethBal, 18), 3) : '—'}<span class="i chev">${ICON.chev}</span></button>
     <button class="avatar" id="avBtn" title="Profile" style="background:${avatarBg(S.account)}"><b>${S.unread || ''}</b></button>
     <div class="menu" id="balMenu" hidden></div><div class="menu" id="avMenu" hidden></div>`;
   if (open) openMenu(open);
@@ -676,46 +680,83 @@ function renderPortfolio() {
 }
 
 /* ---------- token view ---------- */
-const IVS = [[1, '1s'], [15, '15s'], [60, '1m'], [300, '5m'], [900, '15m']];
-let chart = null, series = null;
+const IVS = [[1, '1s'], [15, '15s'], [60, '1m'], [300, '5m'], [900, '15m'], [3600, '1h']];
+let chart = null, series = null, volSeries = null, athLine = null, lastBars = [];
 function ensureChart() {
   if (chart || !window.LightweightCharts) return;
   chart = LightweightCharts.createChart($('chart'), {
     autoSize: true, layout: { background: { color: 'transparent' }, textColor: '#70748a', fontFamily: 'Inter, sans-serif', fontSize: 11 },
     grid: { vertLines: { color: '#111218' }, horzLines: { color: '#111218' } },
-    timeScale: { timeVisible: true, secondsVisible: true, borderColor: '#1c1e26' }, rightPriceScale: { borderColor: '#1c1e26' },
-    localization: { priceFormatter: v => compact(v) },
+    crosshair: { mode: 0, vertLine: { color: '#3a3d4d', labelBackgroundColor: '#22242d' }, horzLine: { color: '#3a3d4d', labelBackgroundColor: '#22242d' } },
+    timeScale: { timeVisible: true, secondsVisible: true, borderColor: '#1c1e26', rightOffset: 6 }, rightPriceScale: { borderColor: '#1c1e26', scaleMargins: { top: 0.1, bottom: 0.22 } },
   });
-  series = chart.addCandlestickSeries({ upColor: '#2ebd85', downColor: '#f6465d', borderVisible: false, wickUpColor: '#2ebd85', wickDownColor: '#f6465d' });
+  series = chart.addCandlestickSeries({ upColor: '#2ebd85', downColor: '#f6465d', borderVisible: false, wickUpColor: '#2ebd85', wickDownColor: '#f6465d', priceFormat: { type: 'custom', minMove: 1e-12, formatter: v => compact(v) } });
+  volSeries = chart.addHistogramSeries({ priceFormat: { type: 'volume' }, priceScaleId: 'vol', lastValueVisible: false, priceLineVisible: false });
+  chart.priceScale('vol').applyOptions({ scaleMargins: { top: 0.86, bottom: 0 } });
+  chart.subscribeCrosshairMove(p => { const b = p && p.time != null && p.seriesData ? p.seriesData.get(series) : null; legend(b || lastBars[lastBars.length - 1]); });
 }
-function candles(pts, iv) {                    // pts: sorted [{ts, v}]
+function candles(pts, iv) {                    // pts: sorted [{ts, v, vol}]
   const out = []; let c = null;
   for (const p of pts) {
     if (p.v == null || !Number.isFinite(p.v) || p.v <= 0) continue;
     const t = Math.floor(p.ts / iv) * iv;
-    if (!c || t > c.time) { c = { time: t, open: c ? c.close : p.v, high: p.v, low: p.v, close: p.v }; c.high = Math.max(c.open, p.v); c.low = Math.min(c.open, p.v); out.push(c); }
+    if (!c || t > c.time) { c = { time: t, open: c ? c.close : p.v, high: p.v, low: p.v, close: p.v, vol: 0 }; c.high = Math.max(c.open, p.v); c.low = Math.min(c.open, p.v); out.push(c); }
     else { c.high = Math.max(c.high, p.v); c.low = Math.min(c.low, p.v); c.close = p.v; }
+    c.vol += p.vol || 0;
   }
   return out;
 }
+function unitOf(tk) {                          // what the chart plots: market cap or price, in USD or in the quote asset
+  const p = pairMeta(tk.L.pair), u = pairUsd(p), usd = tk.unit === 'usd' && u != null;
+  return { p, usd, k: (tk.mode === 'mc' ? CFG.supply : 1) * (usd ? u : 1), kv: usd ? u : 1, label: usd ? 'USD' : p.sym };
+}
+function legend(b) {
+  const tk = S.tk, el = $('legend'); if (!tk || !el) return;
+  const o = tk.L || tk.ext || {}, iv = IVS.find(x => x[0] === tk.iv)?.[1] || '';
+  if (!b) { el.html = `<b>${esc(o.symbol || '')}</b>`; return; }
+  const up = b.close >= b.open, pc = b.open ? (b.close - b.open) / b.open * 100 : 0, c = up ? 'up' : 'down';
+  el.html = `<b>${esc(o.symbol || '')}</b> · ${iv} · ${tk.L ? (tk.mode === 'mc' ? 'Market cap' : 'Price') + ' ' + unitOf(tk).label : 'Price USD'} &nbsp; O <span class="${c}">${compact(b.open)}</span> H <span class="${c}">${compact(b.high)}</span> L <span class="${c}">${compact(b.low)}</span> C <span class="${c}">${compact(b.close)}</span> <span class="${c}">${pc >= 0 ? '+' : ''}${pc.toFixed(2)}%</span>`;
+}
+function renderCbar() {
+  const tk = S.tk; if (!tk) return;
+  const b = (attr, val, label, on) => `<button ${attr}="${val}" class="${on ? 'on' : ''}">${label}</button>`;
+  const p = tk.L ? pairMeta(tk.L.pair) : null;
+  $('cbar').html = IVS.map(([s, l]) => b('data-iv', s, l, s === tk.iv)).join('') + '<span class="dv"></span>' +
+    (p ? b('data-unit', 'usd', 'USD', tk.unit === 'usd') + b('data-unit', 'quote', esc(p.sym), tk.unit === 'quote') + '<span class="dv"></span>' +
+      b('data-mode', 'mc', 'MarketCap', tk.mode === 'mc') + b('data-mode', 'price', 'Price', tk.mode === 'price') + '<span class="dv"></span>' : '') +
+    b('data-log', '1', 'Log', tk.log) + '<span class="spacer"></span><span class="muted">Lightweight Charts™ by TradingView</span>';
+}
 function drawChart() {
   const tk = S.tk; if (!tk) return; ensureChart(); if (!series) { $('chartNote').textContent = 'Chart unavailable.'; return; }
-  let data = [];
-  if (tk.L) data = candles(tk.L.trades.slice().sort((a, b) => a.bn - b.bn).map(tr => ({ ts: tr.ts, v: tradeMc(tk.L, tr) })), tk.iv);
-  else if (tk.ohlc) data = tk.ohlc;
-  series.setData(data);
-  if (tk.fit !== data.length > 0) { chart.timeScale().fitContent(); tk.fit = data.length > 0; }
-  $('chartNote').textContent = data.length ? '' : (tk.loading ? 'Loading history…' : 'No trades to plot yet.');
+  let bars = [], marks = [];
+  if (tk.L) {
+    const L = tk.L, u = unitOf(tk), tr = L.trades.slice().sort((a, b) => a.bn - b.bn);
+    bars = candles(tr.map(x => { const t = toNum(x.t, 18), q = toNum(x.q, u.p.dec); return { ts: x.ts, v: t ? q / t * u.k : null, vol: q * u.kv }; }), tk.iv);
+    for (const x of tr) {
+      const tag = x.trader === L.deployer ? 'D' : x.trader === S.account ? '' : S.wallets.some(w => w.a === x.trader) ? 'T' : null;
+      if (tag == null) continue;
+      marks.push({ time: Math.floor(x.ts / tk.iv) * tk.iv, position: x.buy ? 'belowBar' : 'aboveBar', color: x.buy ? '#2ebd85' : '#f6465d', shape: x.buy ? 'arrowUp' : 'arrowDown', text: tag + (x.buy ? 'B' : 'S') });
+    }
+  } else if (tk.ohlc) bars = tk.ohlc;
+  lastBars = bars;
+  series.setData(bars.map(b => ({ time: b.time, open: b.open, high: b.high, low: b.low, close: b.close })));
+  volSeries.setData(bars.map(b => ({ time: b.time, value: b.vol || 0, color: b.close >= b.open ? 'rgba(46,189,133,.4)' : 'rgba(246,70,93,.4)' })));
+  series.setMarkers(marks.slice(-150));
+  if (athLine) { series.removePriceLine(athLine); athLine = null; }
+  if (bars.length) { tk.ath = Math.max(...bars.map(b => b.high)); athLine = series.createPriceLine({ price: tk.ath, color: '#7c8cff', lineWidth: 1, lineStyle: 1, axisLabelVisible: true, title: 'ATH' }); }
+  chart.priceScale('right').applyOptions({ mode: tk.log ? 1 : 0 });
+  if (tk.fit !== bars.length > 0) { chart.timeScale().fitContent(); tk.fit = bars.length > 0; }
+  legend(bars[bars.length - 1]);
+  $('chartNote').textContent = bars.length ? '' : (tk.loading ? 'Loading history…' : 'No trades to plot yet.');
 }
 async function openToken(addr) {
   addr = lc(addr);
-  const tk = S.tk = { token: addr, L: S.byToken.get(addr) || null, iv: 15, tab: 'buy', loading: true, params: null, pool: S.pendingPool || null };
+  const tk = S.tk = { token: addr, L: S.byToken.get(addr) || null, iv: 15, unit: 'usd', mode: 'mc', log: false, btab: 'trades', tf: {}, tab: 'buy', loading: true, params: null, pool: S.pendingPool || null };
   S.pendingPool = null;
   S.recent = [{ t: addr, s: tk.L?.symbol || '' }, ...S.recent.filter(r => r.t !== addr)].slice(0, 12); store('m98recent', S.recent);
   $('tkHead')._k = null; $('tkHead').innerHTML = `<div class="av sm"></div><div class="ttl">${short(addr)}</div>`;
   $('tkTrades').html = '<tr><td colspan="6" class="empty">Loading…</td></tr>';
-  $('ivs').innerHTML = IVS.map(([s, l]) => `<button data-iv="${s}" class="${s === tk.iv ? 'on' : ''}">${l}</button>`).join('');
-  renderPanels(); drawChart();
+  renderCbar(); renderPanels(); drawChart();
   if (!S.ready) return;
   try {
     if (!tk.L) tk.L = await resolveToken(addr);
@@ -734,7 +775,7 @@ async function openToken(addr) {
     } else await loadPoolMode(tk);
   } catch (e) { toast('Could not load this token: ' + esc(e.message), true); }
   if (S.tk !== tk) return;
-  tk.loading = false; renderPanels(); drawChart(); renderToken();
+  tk.loading = false; renderCbar(); renderPanels(); drawChart(); renderToken();
 }
 async function loadPoolMode(tk) {               // non-Pons token: on-chain name + DexPaprika candles when available
   const [n, s] = await batch([call(tk.token, SEL.name), call(tk.token, SEL.symbol)]);
@@ -744,7 +785,7 @@ async function loadPoolMode(tk) {               // non-Pons token: on-chain name
     if (!pool) { const j = await (await fetch(`${CFG.dexApi}/tokens/${tk.token}/pools?limit=1&order_by=volume_usd&sort=desc`)).json(); pool = j.pools?.[0]?.id; }
     if (pool) {
       const j = await (await fetch(`${CFG.dexApi}/pools/${pool}/ohlcv?start=-24h&interval=5m&limit=288`)).json();
-      tk.ohlc = (Array.isArray(j) ? j : []).map(c => ({ time: Math.floor(Date.parse(c.time_open) / 1000), open: +c.open, high: +c.high, low: +c.low, close: +c.close })).filter(c => c.time && c.close > 0).sort((a, b) => a.time - b.time);
+      tk.ohlc = (Array.isArray(j) ? j : []).map(c => ({ time: Math.floor(Date.parse(c.time_open) / 1000), open: +c.open, high: +c.high, low: +c.low, close: +c.close, vol: +c.volume || 0 })).filter(c => c.time && c.close > 0).sort((a, b) => a.time - b.time);
     }
   } catch { }
 }
@@ -761,77 +802,126 @@ async function loadParams() {
   tk.params = { fee: r[0] ? W(r[0], 0) : 100n, tax: r[1] ? W(r[1], 0) : 0n, sellable: r[2] ? W(r[2], 0) : null, snipe: r[3] ? W(r[3], 0) : 0n, known: !!r[0] };
   if (S.account) { S.ethBal = r[4] ? BigInt(r[4]) : S.ethBal; tk.tokBal = r[5] ? W(r[5], 0) : null; tk.pairBal = p.native ? S.ethBal : (r[6] ? W(r[6], 0) : null); renderAcct(); }
   else { tk.tokBal = tk.pairBal = null; }
-  updateQuote(); renderPos();
+  updateQuote(); renderSide();
 }
-function renderPos() {
-  const tk = S.tk, L = tk?.L, el = $('posPanel');
-  if (!L || !S.account || !(tk.tokBal > 0n)) { el.hidden = true; return; }
-  const p = pairMeta(L.pair), u = pairUsd(p), valQ = L.mcapQ != null ? toNum(tk.tokBal, 18) * L.mcapQ / CFG.supply : null;
+function agg(L) {                              // per-wallet totals from curve trades (transfers between wallets are not seen)
+  const key = L.trades.length + ':' + L.mcapQ;
+  if (L._agg && L._aggKey === key) return L._agg;
+  const p = pairMeta(L.pair), m = new Map(), px = L.mcapQ != null ? L.mcapQ / CFG.supply : 0;
+  for (const tr of L.trades) {
+    let e = m.get(tr.trader); if (!e) m.set(tr.trader, e = { a: tr.trader, b: 0, s: 0, tok: 0, n: 0 });
+    const q = toNum(tr.q, p.dec), t = toNum(tr.t, 18); e.n++;
+    if (tr.buy) { e.b += q; e.tok += t; } else { e.s += q; e.tok -= t; }
+  }
+  const rows = [...m.values()]; for (const e of rows) { e.tok = Math.max(0, e.tok); e.val = e.tok * px; e.pnl = e.s + e.val - e.b; }
+  L._aggKey = key; return (L._agg = rows);
+}
+function whoHtml(L, a) {
+  const w = S.wallets.find(x => x.a === a);
+  const tag = a === S.account ? '<span class="tg acc">YOU</span>' : a === L.deployer ? '<span class="tg down">DEV</span>' : w ? `<span class="tg">${esc(w.name || 'TRACKED')}</span>` : '';
+  return `${tag}<a href="${CFG.explorer}/address/${a}" target="_blank" rel="noopener">${short(a)}</a>`;
+}
+function renderSide() {                        // 5m activity + your stats + token info tiles
+  const tk = S.tk, L = tk?.L; if (!L) { $('volBox').html = ''; $('posPanel').hidden = true; return; }
+  const p = pairMeta(L.pair), u = pairUsd(p), money = q => u != null ? fmtUsd(q * u) : compact(q, 3) + ' ' + esc(p.sym);
+  const now = Date.now() / 1000, rec = L.trades.filter(t => t.ts > now - 300);
+  let bq = 0, sq = 0, bn = 0, sn = 0; for (const t of rec) { const q = toNum(t.q, p.dec); t.buy ? (bq += q, bn++) : (sq += q, sn++); }
+  $('volBox').html = `<div><small>5m Vol</small><b>${money(bq + sq)}</b></div><div><small>Buys</small><b class="up">${bn} / ${money(bq)}</b></div><div><small>Sells</small><b class="down">${sn} / ${money(sq)}</b></div><div><small>Net Vol.</small><b class="${bq - sq >= 0 ? 'up' : 'down'}">${bq - sq < 0 ? '-' : ''}${money(Math.abs(bq - sq))}</b></div>`;
+  const el = $('posPanel');
+  if (!S.account) { el.hidden = true; return; }
+  const me = agg(L).find(e => e.a === S.account) || { b: 0, s: 0 }, hold = tk.tokBal != null && L.mcapQ != null ? toNum(tk.tokBal, 18) * L.mcapQ / CFG.supply : 0, pnl = me.s + hold - me.b;
   el.hidden = false;
-  el.html = `<h4>Your position</h4><div class="kv"><span>Balance</span><b>${compact(toNum(tk.tokBal, 18))} ${esc(L.symbol)}</b></div>
-    <div class="kv"><span>Value</span><b>${valQ != null ? (u != null ? fmtUsd(valQ * u) : compact(valQ, 4) + ' ' + esc(p.sym)) : '—'}</b></div>
-    <div class="kv"><span>Share of supply</span><b>${(toNum(tk.tokBal, 18) / CFG.supply * 100).toFixed(3)}%</b></div>`;
+  el.html = `<div class="four"><div><small>Bought</small><b class="up">${money(me.b)}</b></div><div><small>Sold</small><b class="down">${money(me.s)}</b></div><div><small>Holding</small><b>${money(hold)}</b></div><div><small>PnL</small><b class="${pnl >= 0 ? 'up' : 'down'}">${pnl >= 0 ? '+' : '-'}${money(Math.abs(pnl))}${me.b > 0 ? ` (${(pnl / me.b * 100).toFixed(0)}%)` : ''}</b></div></div>`;
 }
 function renderToken() {
   const tk = S.tk, L = tk.L, o = L || tk.ext || {};
-  const head = $('tkHead'), key = tk.token + (o.symbol || '') + '|' + (o.logo || '') + S.favs.has(tk.token);
+  const head = $('tkHead'), key = tk.token + (o.symbol || '') + '|' + (o.logo || '') + S.favs.has(tk.token) + JSON.stringify(L?.links || 0);
   if (head._k !== key) {
     head._k = key;
     if (o.symbol) { const r = S.recent.find(x => x.t === tk.token); if (r && r.s !== o.symbol) { r.s = o.symbol; store('m98recent', S.recent); } }
-    head.innerHTML = `<div class="av sm">${avatarHtml(o)}</div><div><div class="ttl">${esc(o.symbol || short(tk.token))} <span class="muted">${esc(o.name || '')}</span>${starHtml(tk.token)}</div>
-      <div class="muted"><button class="cp" data-cp="${tk.token}" title="Copy address">${short(tk.token)}${ic('copy')}</button> · <a href="${CFG.explorer}/token/${tk.token}" target="_blank" rel="noopener" class="acc">Explorer</a></div></div><div class="stats" id="tkStats"></div>`;
+    head.innerHTML = `<div class="av sm">${avatarHtml(o)}</div><div><div class="ttl">${esc(o.symbol || short(tk.token))} <span class="muted">${esc(o.name || '')}</span><button class="cp" data-cp="${tk.token}" title="Copy address">${ic('copy')}</button>${starHtml(tk.token)}</div>
+      <div class="m2"><span class="age" id="tkAge"></span>${L ? linksHtml(L) : ''}<a href="${CFG.explorer}/token/${tk.token}" target="_blank" rel="noopener" title="Explorer">${ic('ext')}</a><span class="muted">${short(tk.token)}</span></div></div>
+      <div class="big" id="tkBig"></div><div class="stats" id="tkStats"></div>`;
   }
   const st = $('tkStats'); if (!st) return;
-  if (L) {
-    const p = pairMeta(L.pair), mc = mcOf(L), pr = L.progress ?? 0;
-    st.html = `<div class="stat"><small>Market cap</small><b>${mcText(L)}</b></div>
-      <div class="stat"><small>Price</small><b>${mc != null ? '$' + compact(mc / CFG.supply) : L.mcapQ != null ? compact(L.mcapQ / CFG.supply) + ' ' + esc(p.sym) : '—'}</b></div>
-      <div class="stat"><small>Bonding curve</small><b class="${pr >= 1 || L.graduated ? 'up' : ''}">${L.graduated ? 'Migrated' : (pr * 100).toFixed(1) + '%'}</b></div>
-      <div class="stat"><small>Raised</small><b>${L.real != null ? compact(toNum(L.real, p.dec), 3) + ' / ' + compact(toNum(L.threshold, p.dec), 3) + ' ' + esc(p.sym) : '—'}</b></div>
-      <div class="stat"><small>Volume</small><b>${volText(L)}</b></div>
-      <div class="stat"><small>Txns</small><b>${L.n} <span class="up">${L.nb}</span>/<span class="down">${L.ns}</span></b></div>
-      <div class="stat"><small>Traders</small><b>${L.traders.size}</b></div>`;
-    const rows = L.trades.slice(-80).reverse().map(tr => `<tr><td class="muted">${fmtAge(tr.ts)}</td><td class="${tr.buy ? 'up' : 'down'}">${tr.buy ? 'Buy' : 'Sell'}</td>
-      <td class="r">${compact(toNum(tr.q, p.dec), 4)} ${esc(p.sym)}</td><td class="r">${compact(toNum(tr.t, 18))}</td><td class="r">${pairUsd(p) != null ? fmtUsd(tradeMc(L, tr)) : compact(tradeMc(L, tr))}</td>
-      <td class="r"><a href="${CFG.explorer}/tx/${esc(tr.tx)}" target="_blank" rel="noopener" class="${tr.trader === S.account ? 'acc' : ''}">${tr.trader === S.account ? 'You' : short(tr.trader)}</a></td></tr>`).join('');
-    $('tkTrades').html = rows || `<tr><td colspan="6" class="empty">${tk.loading ? 'Loading…' : 'No trades yet.'}</td></tr>`;
-    if (tk.redraw) { tk.redraw = false; drawChart(); updateQuote(); renderPos(); }
+  if (!L) { st.html = ''; $('tkBig').html = ''; $('btabs').html = ''; if (!tk.loading) $('tkTrades').html = '<tr><td class="empty">Live trades are available for tokens on a Pons bonding curve.</td></tr>'; return; }
+  const p = pairMeta(L.pair), u = pairUsd(p), mc = mcOf(L), pr = L.progress ?? 0, money = q => u != null ? fmtUsd(q * u) : compact(q, 3) + ' ' + esc(p.sym);
+  $('tkAge').textContent = fmtAge(L.ts); $('tkBig').html = mcText(L);
+  const S1 = (l, v, c = '') => `<div class="stat"><small>${l}</small><b class="${c}">${v}</b></div>`;
+  st.html = S1('Price', mc != null ? '$' + compact(mc / CFG.supply) : L.mcapQ != null ? compact(L.mcapQ / CFG.supply) + ' ' + esc(p.sym) : '—') +
+    S1('Raised', L.real != null ? compact(toNum(L.real, p.dec), 3) + ' ' + esc(p.sym) : '—') + S1('Supply', '1B') +
+    S1('B.Curve', L.graduated ? 'Migrated' : (pr * 100).toFixed(2) + '%', 'up') + S1('Tax', L.tax != null ? L.tax + '%' : '—') +
+    S1('Volume', volText(L)) + S1('Dev H.', L.devPct != null ? L.devPct.toFixed(2) + '%' : '—', L.devPct > 20 ? 'down' : '') + S1('Traders', L.traders.size);
+  const rows = agg(L), holders = rows.filter(e => e.tok > 0);
+  const tab = (k, l) => `<button data-btab="${k}" class="${tk.btab === k ? 'on' : ''}">${l}</button>`, flt = (k, l) => `<button data-tf="${k}" class="${tk.tf[k] ? 'on' : ''}">${l}</button>`;
+  $('btabs').html = tab('trades', 'Trades') + tab('holders', `Holders (${holders.length})`) + tab('top', 'Top Traders') + '<span class="spacer"></span>' + (tk.btab === 'trades' ? flt('mine', 'Mine') + flt('tracked', 'Tracked') + flt('dev', 'Dev') : '<span class="muted">Estimated from curve trades</span>');
+  let th, body;
+  if (tk.btab === 'trades') {
+    const f = tk.tf, any = f.mine || f.tracked || f.dev;
+    const list = L.trades.filter(t => !any || (f.mine && t.trader === S.account) || (f.dev && t.trader === L.deployer) || (f.tracked && S.wallets.some(w => w.a === t.trader))).slice(-100).reverse();
+    th = '<tr><th>Age</th><th>Type</th><th class="r">MC</th><th class="r">Amount</th><th class="r">Total</th><th class="r">Trader</th><th></th></tr>';
+    body = list.map(tr => `<tr><td class="muted">${fmtAge(tr.ts)}</td><td class="${tr.buy ? 'up' : 'down'}">${tr.buy ? 'Buy' : 'Sell'}</td><td class="r">${u != null ? fmtUsd(tradeMc(L, tr)) : compact(tradeMc(L, tr))}</td>
+      <td class="r">${compact(toNum(tr.t, 18))}</td><td class="r ${tr.buy ? 'up' : 'down'}">${money(toNum(tr.q, p.dec))}</td><td class="r">${whoHtml(L, tr.trader)}</td>
+      <td class="r"><a href="${CFG.explorer}/tx/${esc(tr.tx)}" target="_blank" rel="noopener" class="muted" title="Transaction">${ic('ext')}</a></td></tr>`).join('') || `<tr><td colspan="7" class="empty">${tk.loading ? 'Loading…' : 'No trades.'}</td></tr>`;
+  } else if (tk.btab === 'holders') {
+    th = '<tr><th>#</th><th>Wallet</th><th class="r">Tokens</th><th class="r">% Supply</th><th class="r">Value</th><th class="r">Bought</th><th class="r">Sold</th></tr>';
+    body = holders.sort((a, b) => b.tok - a.tok).slice(0, 100).map((e, i) => `<tr><td class="muted">${i + 1}</td><td>${whoHtml(L, e.a)}</td><td class="r">${compact(e.tok)}</td><td class="r">${(e.tok / CFG.supply * 100).toFixed(2)}%</td><td class="r">${money(e.val)}</td><td class="r up">${money(e.b)}</td><td class="r down">${money(e.s)}</td></tr>`).join('') || '<tr><td colspan="7" class="empty">No holders yet.</td></tr>';
   } else {
-    st.html = ''; if (!tk.loading) $('tkTrades').html = '<tr><td colspan="6" class="empty">Live trades are available for tokens on a Pons bonding curve.</td></tr>';
+    th = '<tr><th>#</th><th>Wallet</th><th class="r">Bought</th><th class="r">Sold</th><th class="r">Holding</th><th class="r">PnL</th><th class="r">Txns</th></tr>';
+    body = rows.slice().sort((a, b) => b.pnl - a.pnl).slice(0, 100).map((e, i) => `<tr><td class="muted">${i + 1}</td><td>${whoHtml(L, e.a)}</td><td class="r up">${money(e.b)}</td><td class="r down">${money(e.s)}</td><td class="r">${money(e.val)}</td><td class="r ${e.pnl >= 0 ? 'up' : 'down'}">${e.pnl >= 0 ? '+' : '-'}${money(Math.abs(e.pnl))}</td><td class="r">${e.n}</td></tr>`).join('') || '<tr><td colspan="7" class="empty">No traders yet.</td></tr>';
   }
+  $('tkTh').html = th; $('tkTrades').html = body;
+  renderSide();
+  if (tk.redraw) { tk.redraw = false; drawChart(); updateQuote(); }
 }
 function renderPanels() {
   const tk = S.tk, L = tk.L, tp = $('tradePanel'), ip = $('infoPanel');
-  $('posPanel').hidden = true;
   if (!L) {
     tp.innerHTML = `<h4>Trade</h4><p class="desc">${tk.loading ? 'Loading…' : 'This token is not a known Pons v2 launch, so direct trading is not wired up for it yet (Uniswap pools).'}</p>`;
-    ip.innerHTML = `<h4>Token info</h4><div class="kv"><span>Token</span><b><a href="${CFG.explorer}/token/${tk.token}" target="_blank" rel="noopener">${short(tk.token)}</a></b></div>`;
-    return;
+    ip.innerHTML = `<h4>Token Info</h4><div class="kv"><span>Token</span><b><a href="${CFG.explorer}/token/${tk.token}" target="_blank" rel="noopener">${short(tk.token)}</a></b></div>`;
+    renderSide(); return;
   }
-  const p = pairMeta(L.pair), done = L.graduated || (L.progress ?? 0) >= 1;
+  const p = pairMeta(L.pair), done = L.graduated || (L.progress ?? 0) >= 1, buy = tk.tab === 'buy', cfg = S.presets[S.preset][buy ? 'buy' : 'sell'];
+  const prow = `<div class="prow">${[0, 1, 2].map(i => `<button data-preset="${i}" class="${i === S.preset ? 'on' : ''}">PRESET ${i + 1}</button>`).join('')}<button class="icb" data-act="tset" title="Trading settings">${ic('sliders')}</button></div>`;
   if (done) tp.innerHTML = `<h4>Trade</h4><p class="desc">The bonding curve is complete: this token now trades in a Uniswap v4 pool. Execution on migrated pools is not wired into this terminal yet.</p><a class="btn block" href="https://ponsfamily.com/" target="_blank" rel="noopener">Open Pons</a>`;
   else {
-    const buy = tk.tab === 'buy', unit = buy ? p.sym : (L.symbol || 'TOKEN');
+    const unit = buy ? p.sym : (L.symbol || 'TOKEN'), keep = $('amtIn')?.value || '';
     const presets = buy ? (p.native ? ['0.01', '0.05', '0.1', '0.5'] : ['10', '50', '100', '500']).map(v => `<button data-amt="${v}">${v}</button>`).join('') : [25, 50, 75, 100].map(v => `<button data-pct="${v}">${v}%</button>`).join('');
     tp.innerHTML = `<div class="tabs"><button data-tab="buy" class="buy ${buy ? 'on' : ''}">Buy</button><button data-tab="sell" class="sell ${buy ? '' : 'on'}">Sell</button></div>
-      <div class="amt"><input id="amtIn" inputmode="decimal" placeholder="0.0" autocomplete="off"><span>${esc(unit)}</span></div>
-      <div class="presets">${presets}</div>
-      <div class="slips"><span>Slippage</span>${S.presets.map((s, i) => `<button data-preset="${i}" class="${i === S.preset ? 'on' : ''}">P${i + 1} · ${s}%</button>`).join('')}</div>
+      <div class="amtbox"><div class="amt"><small>AMOUNT</small><input id="amtIn" inputmode="decimal" placeholder="0.0" autocomplete="off" value="${tk.keepAmt ? esc(keep) : ''}"><span>${p.native && buy ? ic('eth') : esc(unit)}</span></div><div class="presets">${presets}</div></div>
+      <div class="sum"><span title="Slippage">${ic('pct')}${esc(cfg.slip)}%</span><span title="Gas price">${ic('gas')}${cfg.gasMode === 'custom' && cfg.gas ? esc(cfg.gas) + ' gwei' : 'Auto'}</span>${buy ? `<span title="Max creator tax">Max tax ${cfg.maxTax !== '' ? esc(cfg.maxTax) + '%' : 'Off'}</span>` : ''}<button class="icb" data-act="tset" title="Trading settings">${ic('sliders')}</button></div>
       <div id="quoteBox"></div>
       <button class="btn block ${buy ? 'buy' : 'sell'}" id="execBtn">${buy ? 'Buy' : 'Sell'}</button>
-      <p class="warn" id="tradeWarn"></p>`;
-    updateQuote();
+      <p class="warn" id="tradeWarn"></p>${prow}`;
+    tk.keepAmt = false; updateQuote();
   }
   const links = Object.entries(L.links || {}).filter(([, u]) => u).map(([k, u]) => `<a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${k}</a>`).join(' · ');
-  ip.innerHTML = `<h4>Token info</h4>${L.desc ? `<p class="desc">${esc(L.desc)}</p>` : ''}
+  const tile = (v, l, c = '') => `<div class="tile"><b class="${c}">${v}</b><small>${l}</small></div>`, prm = tk.params;
+  ip.innerHTML = `<h4>Token Info</h4><div class="tiles">${tile(L.tax != null ? L.tax + '%' : '—', 'Creator tax', L.tax > 5 ? 'down' : 'up')}${tile(L.devPct != null ? L.devPct.toFixed(2) + '%' : '—', 'Dev H.', L.devPct > 20 ? 'down' : 'up')}${tile(prm ? (Number(prm.snipe) / 100).toFixed(1) + '%' : '—', 'Snipe tax now', prm && prm.snipe > 0n ? 'down' : 'up')}
+      ${tile(prm ? (Number(prm.fee) / 100).toFixed(2) + '%' : '—', 'Protocol fee')}${tile(L.traders.size, 'Traders')}${tile(`<span class="up">${L.nb}</span> / <span class="down">${L.ns}</span>`, 'Buys / Sells')}</div>
+    ${L.desc ? `<p class="desc">${esc(L.desc)}</p>` : ''}
     <div class="kv"><span>Token</span><b><a href="${CFG.explorer}/token/${L.token}" target="_blank" rel="noopener">${short(L.token)}</a></b></div>
     <div class="kv"><span>Curve</span><b><a href="${CFG.explorer}/address/${L.curve}" target="_blank" rel="noopener">${short(L.curve)}</a></b></div>
     <div class="kv"><span>Creator</span><b><a href="${CFG.explorer}/address/${L.deployer}" target="_blank" rel="noopener">${short(L.deployer)}</a></b></div>
-    ${L.devPct != null ? `<div class="kv"><span>Dev holding</span><b>${L.devPct.toFixed(2)}%</b></div>` : ''}${L.tax != null ? `<div class="kv"><span>Creator tax</span><b>${L.tax}%</b></div>` : ''}
-    <div class="kv"><span>Quote asset</span><b>${esc(p.sym)}</b></div><div class="kv"><span>Supply</span><b>1,000,000,000</b></div>
-    ${links ? `<div class="kv"><span>Links</span><b>${links}</b></div>` : ''}`;
-  renderPos();
+    <div class="kv"><span>Quote asset</span><b>${esc(p.sym)}</b></div>${links ? `<div class="kv"><span>Links</span><b>${links}</b></div>` : ''}`;
+  renderSide();
 }
+
+/* ---------- trading settings ---------- */
+const TS = { pre: 0, side: 'buy' };
+function openTset(pre) {
+  if (pre != null) TS.pre = pre;
+  const c = S.presets[TS.pre][TS.side], buy = TS.side === 'buy', seg = (attr, val, label, on, cls = '') => `<button ${attr}="${val}" class="${on ? 'on ' + cls : ''}">${label}</button>`;
+  $('tsPre').innerHTML = [0, 1, 2].map(i => seg('data-tsp', i, 'PRESET ' + (i + 1), i === TS.pre)).join('');
+  $('tsSide').innerHTML = seg('data-tss', 'buy', 'Buy settings', buy, 'buy') + seg('data-tss', 'sell', 'Sell settings', !buy, 'sell');
+  const box = (k, unit, label, ph, tip) => `<div class="tbox" title="${tip}"><div><input data-ts="${k}" inputmode="decimal" placeholder="${ph}" value="${esc(c[k])}"><span>${unit}</span></div><small>${label}</small></div>`;
+  $('tsBody').innerHTML = `<div class="trow"><label>Gas</label><div class="seg2">${seg('data-gm', 'auto', 'Auto', c.gasMode !== 'custom')}${seg('data-gm', 'custom', 'Custom', c.gasMode === 'custom')}</div></div>
+    <div class="trow"><label>Gas Amount</label><div class="tin"><span>GWEI</span><input data-ts="gas" inputmode="decimal" ${c.gasMode !== 'custom' ? 'disabled' : ''} placeholder="${S.gas != null ? compact(S.gas, 3) : '0.0'}" value="${c.gasMode === 'custom' ? esc(c.gas) : ''}"><em>${S.gas != null ? 'now ' + compact(S.gas, 3) : ''}</em></div></div>
+    <div class="trow"><label title="The order is refused when the network gas price is above this">Max Auto Gas</label><div class="tin"><span>MAX GWEI</span><input data-ts="maxGas" inputmode="decimal" placeholder="Off" value="${esc(c.maxGas)}"></div></div>
+    <div class="tgrid">${box('slip', '%', 'SLIPPAGE', '5', 'Maximum price movement you accept')}${buy ? box('maxTax', '%', 'MAX TAX', 'Off', 'Refuse the buy when the creator tax is above this') + box('maxSnipe', '%', 'MAX SNIPE TAX', 'Off', 'Refuse the buy while the anti-snipe tax is above this') : ''}</div>`;
+  $('tset').hidden = false;
+}
+function tsApply() { savePrefs(); ctlState(); if (S.tk?.L && !$('view-token').hidden) { S.tk.keepAmt = true; renderPanels(); } render(); }
 
 /* ---------- quoting & execution ---------- */
 function quote(L, prm, buy, amt, slipPct) {    // reproduces the curve's constant-product pricing, fees included
@@ -850,7 +940,7 @@ function quote(L, prm, buy, amt, slipPct) {    // reproduces the curve's constan
 }
 function updateQuote() {
   const tk = S.tk, L = tk?.L, box = $('quoteBox'); if (!L || !box) return;
-  const p = pairMeta(L.pair), buy = tk.tab === 'buy', amt = parseUnits($('amtIn').value, buy ? p.dec : 18), slip = S.presets[S.preset];
+  const p = pairMeta(L.pair), buy = tk.tab === 'buy', amt = parseUnits($('amtIn').value, buy ? p.dec : 18), slip = num(S.presets[S.preset][buy ? 'buy' : 'sell'].slip) || 5;
   const q = quote(L, tk.params, buy, amt, slip), sym = esc(L.symbol || 'TOKEN'), bal = buy ? tk.pairBal : tk.tokBal;
   let h = S.account ? `<div class="kv"><span>Balance</span><b>${bal != null ? compact(toNum(bal, buy ? p.dec : 18), 4) : '—'} ${buy ? esc(p.sym) : sym}</b></div>` : '';
   if (q) {
@@ -903,9 +993,11 @@ async function approveIfNeeded(token, spender, amt) {
   if (W(r, 0) >= amt) return;
   await sendTx({ to: token, data: SEL.approve + padA(spender) + pad(amt) }, 'Approval');
 }
-async function trade(L, buy, amt, prm, slip) {
+async function trade(L, buy, amt, prm, pre) {
   await ensureChain();
-  const p = pairMeta(L.pair);
+  const p = pairMeta(L.pair), cfg = pre[buy ? 'buy' : 'sell'];
+  if (num(cfg.maxGas) > 0 && S.gas != null && S.gas > num(cfg.maxGas)) throw new Error(`Gas is ${compact(S.gas, 3)} gwei, above your ${cfg.maxGas} gwei limit`);
+  const gas = cfg.gasMode === 'custom' && num(cfg.gas) > 0 ? { gasPrice: '0x' + BigInt(Math.round(num(cfg.gas) * 1e9)).toString(16) } : {};
   if (p.pending) throw new Error('Quote asset still loading, try again');
   if (!prm || !prm.known) {                    // always re-read fees and reserves before signing
     const r = await batch([call(L.curve, SEL.feeBps), call(L.curve, SEL.creatorTaxBps), call(L.curve, SEL.sellableTokens), call(L.curve, SEL.snipe + padA(S.account)), call(L.curve, SEL.getReserves)]);
@@ -913,22 +1005,24 @@ async function trade(L, buy, amt, prm, slip) {
     prm = { fee: W(r[0], 0), tax: r[1] ? W(r[1], 0) : 0n, sellable: r[2] ? W(r[2], 0) : null, snipe: r[3] ? W(r[3], 0) : 0n, known: true };
     L.qR = W(r[4], 0); L.tR = W(r[4], 1);
   }
-  const q = quote(L, prm, buy, amt, slip);
+  if (buy && cfg.maxTax !== '' && num(cfg.maxTax) >= 0 && Number(prm.tax) / 100 > num(cfg.maxTax)) throw new Error(`Creator tax is ${Number(prm.tax) / 100}%, above your ${cfg.maxTax}% limit`);
+  if (buy && cfg.maxSnipe !== '' && num(cfg.maxSnipe) >= 0 && Number(prm.snipe) / 100 > num(cfg.maxSnipe)) throw new Error(`Anti-snipe tax is ${Number(prm.snipe) / 100}% right now, above your ${cfg.maxSnipe}% limit`);
+  const q = quote(L, prm, buy, amt, num(cfg.slip) || 5);
   if (!q || q.out <= 0n) throw new Error('Could not price this order');
   if (buy) {
     if (!p.native) await approveIfNeeded(L.pair, L.curve, amt);
-    const tx = { to: L.curve, data: SEL.buy + pad(amt) + pad(q.min) + padA(S.account) };
+    const tx = { to: L.curve, data: SEL.buy + pad(amt) + pad(q.min) + padA(S.account), ...gas };
     if (p.native) tx.value = '0x' + amt.toString(16);
     return sendTx(tx, `Buy ${L.symbol}`);
   }
   await approveIfNeeded(L.token, L.curve, amt);
-  return sendTx({ to: L.curve, data: SEL.sell + pad(amt) + pad(q.min) + padA(S.account) }, `Sell ${L.symbol}`);
+  return sendTx({ to: L.curve, data: SEL.sell + pad(amt) + pad(q.min) + padA(S.account), ...gas }, `Sell ${L.symbol}`);
 }
-async function runTrade(L, buy, amt, prm, slip, btn) {
+async function runTrade(L, buy, amt, prm, pre, btn) {
   if (btn) btn.disabled = true;
   try {
     if (amt <= 0n) throw new Error('Enter an amount');
-    const h = await trade(L, buy, amt, prm, slip);
+    const h = await trade(L, buy, amt, prm, pre);
     note(`${buy ? 'Bought' : 'Sold'} <a href="#t/${L.token}">${esc(L.symbol)}</a> · ${txLink(h)}`); L.dirty = true; loadParams(); refreshEth(); loadPortfolio();
   } catch (e) { toast(esc(e.code === 4001 ? 'Transaction rejected in wallet.' : (e.shortMessage || e.message || 'Error')), true); }
   finally { if (btn) btn.disabled = false; }
@@ -963,7 +1057,7 @@ function searchResults() {
 }
 function loadPrefs() {
   const s = load('m98term', {});
-  if (s.rpc) S.rpc = s.rpc; if (Array.isArray(s.presets) && s.presets.length === 3) S.presets = s.presets.map(Number);
+  if (s.rpc) S.rpc = s.rpc; if (Array.isArray(s.presets) && s.presets.length === 3) S.presets = s.presets.map(x => typeof x === 'object' && x ? { buy: { ...mkPre(5).buy, ...x.buy }, sell: { ...mkPre(5).sell, ...x.sell } } : mkPre(Number(x) || 5));
   if (s.preset != null) S.preset = +s.preset || 0; if (s.logos != null) S.logos = !!s.logos; if (s.notif != null) S.notif = !!s.notif; if (s.strip) S.strip = s.strip;
   const c = load('m98cols', {}); for (const k of ['new', 'hot']) if (c[k]) { if (c[k].amt >= 0) S.cols[k].amt = +c[k].amt; if (c[k].pre >= 0 && c[k].pre < 3) S.cols[k].pre = +c[k].pre; }
   S.filters = { new: {}, hot: {}, grad: {}, ...load('m98filters', {}) };
@@ -990,6 +1084,7 @@ document.addEventListener('click', e => {
   if ((el = on('[data-act]'))) {
     closeMenus(); const a = el.dataset.act;
     if (a === 'settings') openSettings(); else if (a === 'notes') openNotes(); else if (a === 'logout') setAccount(null);
+    else if (a === 'tset') { TS.side = el.dataset.col ? 'buy' : (S.tk?.tab || 'buy'); openTset(el.dataset.col ? S.cols[el.dataset.col].pre : S.preset); }
     return;
   }
   if (on('#connectBtn')) { tryConnect(); return; }
@@ -1000,9 +1095,18 @@ document.addEventListener('click', e => {
   if (t.dataset.fcol) { readFilters(); openFilters(t.dataset.fcol); return; }
   if (t.id === 'fApply') { readFilters(); $('filters').hidden = true; render(); return; }
   if (t.id === 'fReset') { S.filters[S.fcol] = {}; store('m98filters', S.filters); ctlState(); openFilters(S.fcol); render(); return; }
-  if (t.dataset.iv && tk) { tk.iv = +t.dataset.iv; tk.fit = null; document.querySelectorAll('#ivs button').forEach(b => b.classList.toggle('on', b === t)); drawChart(); return; }
-  if (t.dataset.tab && tk) { tk.tab = t.dataset.tab; renderPanels(); return; }
-  if (t.dataset.preset != null && tk) { S.preset = +t.dataset.preset; savePrefs(); document.querySelectorAll('[data-preset]').forEach(b => b.classList.toggle('on', b === t)); updateQuote(); return; }
+  if (tk && (t.dataset.iv || t.dataset.unit || t.dataset.mode || t.dataset.log)) {
+    if (t.dataset.iv) { tk.iv = +t.dataset.iv; tk.fit = null; } if (t.dataset.unit) tk.unit = t.dataset.unit; if (t.dataset.mode) tk.mode = t.dataset.mode; if (t.dataset.log) tk.log = !tk.log;
+    renderCbar(); drawChart(); return;
+  }
+  if (tk && t.dataset.btab) { tk.btab = t.dataset.btab; renderToken(); return; }
+  if (tk && t.dataset.tf) { tk.tf[t.dataset.tf] = !tk.tf[t.dataset.tf]; renderToken(); return; }
+  if (t.dataset.tsp != null) { TS.pre = +t.dataset.tsp; openTset(); return; }
+  if (t.dataset.tss) { TS.side = t.dataset.tss; openTset(); return; }
+  if (t.dataset.gm) { S.presets[TS.pre][TS.side].gasMode = t.dataset.gm; tsApply(); openTset(); return; }
+  if (t.id === 'tsDone') { tsApply(); $('tset').hidden = true; return; }
+  if (t.dataset.tab && tk) { tk.tab = t.dataset.tab; tk.exact = null; renderPanels(); return; }
+  if (t.dataset.preset != null && tk) { S.preset = +t.dataset.preset; savePrefs(); tk.keepAmt = true; renderPanels(); return; }
   if (t.dataset.amt) { $('amtIn').value = t.dataset.amt; updateQuote(); return; }
   if (t.dataset.pct && tk?.tokBal != null) { const v = tk.tokBal * BigInt(t.dataset.pct) / 100n; $('amtIn').value = (Number(v / 10n ** 12n) / 1e6).toString(); tk.exact = v; updateQuote(); return; }
   if (t.id === 'execBtn' && tk?.L) {
@@ -1016,15 +1120,16 @@ document.addEventListener('click', e => {
   if (t.dataset.close != null || t.classList.contains('modal')) { document.querySelectorAll('.modal').forEach(m => { m.hidden = true; }); return; }
   if (t.id === 'setSave') {
     const old = S.rpc; S.rpc = safeUrl($('setRpc').value) || CFG.rpcDefault; S.logos = $('setLogos').checked; S.notif = $('setNotif').checked;
-    S.presets = [0, 1, 2].map(i => { const v = num($('setP' + i).value); return v > 0 && v <= 50 ? v : S.presets[i]; }); savePrefs();
+    savePrefs();
     if (S.rpc !== old) location.reload(); else { $('settings').hidden = true; ctlState(); if (S.tk) renderPanels(); render(); }
   }
 });
-function openSettings() { $('setRpc').value = S.rpc; [0, 1, 2].forEach(i => { $('setP' + i).value = S.presets[i]; }); $('setLogos').checked = S.logos; $('setNotif').checked = S.notif; $('settings').hidden = false; }
+function openSettings() { $('setRpc').value = S.rpc; $('setLogos').checked = S.logos; $('setNotif').checked = S.notif; $('settings').hidden = false; }
 document.addEventListener('input', e => {
   const t = e.target;
   if (t.id === 'amtIn') { if (S.tk) S.tk.exact = null; updateQuote(); }
   if (t.id === 'searchInput') searchResults();
+  if (t.dataset.ts) { S.presets[TS.pre][TS.side][t.dataset.ts] = t.value.trim().replace(',', '.'); savePrefs(); }
   if (t.dataset.cq) { S.cols[t.dataset.cq].q = t.value; render(); }
   if (t.dataset.camt) { const v = num(t.value); S.cols[t.dataset.camt].amt = v > 0 ? v : 0; saveCols(); render(); }
   if (t.id === 'mkQ' || t.id === 'mkLiq') renderMarkets();
