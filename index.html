@@ -5,52 +5,101 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>M98 Terminal — Robinhood Chain</title>
 <meta name="description" content="Terminal de trading non-custodial pour les tokens Robinhood Chain (launchpad Pons). Données lues directement sur la chaîne via RPC.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2306070b'/%3E%3Cpath d='M6 23 11.5 9 16 17.5 20.5 9 26 23' fill='none' stroke='%232fe38a' stroke-width='3.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500;600&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="styles.css">
 </head>
 <body>
 <header class="top">
-  <a class="brand" href="#pulse"><span class="mark"></span><b>M98</b><span>TERMINAL</span></a>
+  <a class="brand" href="#pulse" aria-label="M98 Terminal">
+    <svg viewBox="0 0 32 32" width="26" height="26" aria-hidden="true"><rect width="32" height="32" rx="8" fill="#101114" stroke="#22242d"/><path d="M6 23 11.5 9 16 17.5 20.5 9 26 23" fill="none" stroke="#2fe38a" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    <b>M98</b><span>Terminal</span>
+  </a>
   <nav class="nav">
+    <a href="#markets" data-nav="markets">Découvrir</a>
     <a href="#pulse" data-nav="pulse">Pulse</a>
-    <a href="#markets" data-nav="markets">Marchés</a>
+    <a href="#track" data-nav="track">Suivi</a>
+    <a href="#portfolio" data-nav="portfolio">Portfolio</a>
   </nav>
   <form class="search" id="searchForm">
-    <input id="searchInput" placeholder="Adresse du token (0x…)" autocomplete="off" spellcheck="false">
+    <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+    <input id="searchInput" placeholder="Chercher par nom ou adresse" autocomplete="off" spellcheck="false">
+    <kbd>/</kbd>
+    <div class="results" id="searchResults" hidden></div>
   </form>
   <div class="spacer"></div>
-  <div class="pill" id="rpcPill" title="État du RPC"><i class="dot"></i><span id="rpcTxt">connexion…</span></div>
-  <div class="pill" id="ethPill" title="Prix ETH (pool WETH/USDG on-chain)">ETH <b id="ethUsd">—</b></div>
-  <button class="btn ghost" id="settingsBtn" title="Réglages">Réglages</button>
-  <button class="btn primary" id="walletBtn">Connecter</button>
+  <div class="chain"><i></i>Robinhood Chain</div>
+  <div class="acct">
+    <button class="btn primary" id="walletBtn">Connecter</button>
+    <div class="menu" id="acctMenu" hidden></div>
+  </div>
 </header>
 
 <div class="ticker" id="ticker"><span class="muted">En attente des trades…</span></div>
 
 <main id="view-pulse" class="view">
-  <section class="col">
-    <header><h2>Nouveaux</h2><span class="count" id="cNew">0</span><small>derniers lancements</small></header>
-    <div class="cards" id="colNew"><div class="empty">Lecture de la chaîne…</div></div>
-  </section>
-  <section class="col">
-    <header><h2>En montée</h2><span class="count" id="cHot">0</span><small>les plus avancés sur la courbe</small></header>
-    <div class="cards" id="colHot"><div class="empty">Lecture de la chaîne…</div></div>
-  </section>
-  <section class="col">
-    <header><h2>Gradués</h2><span class="count" id="cGrad">0</span><small>passés sur Uniswap v4</small></header>
-    <div class="cards" id="colGrad"><div class="empty">Lecture de la chaîne…</div></div>
-  </section>
+  <div class="toolbar">
+    <h1>Pulse</h1>
+    <span class="muted small" id="pulseSub">lancements Pons v2 en direct</span>
+    <div class="spacer"></div>
+    <label class="mini" title="Montant envoyé par le bouton d'achat rapide">⚡ Achat rapide <input id="quickIn" inputmode="decimal"> ETH</label>
+    <label class="mini" title="Slippage maximum">Slippage <input id="slipIn" inputmode="decimal"> %</label>
+  </div>
+  <div class="cols">
+    <section class="col" data-col="new">
+      <header><h2>Nouveaux</h2><span class="count" id="cNew">0</span><span class="paused" hidden>en pause</span><button class="fbtn" data-filter="new">Filtres<b></b></button></header>
+      <div class="cards" id="colNew"><div class="empty">Lecture de la chaîne…</div></div>
+    </section>
+    <section class="col" data-col="hot">
+      <header><h2>En montée</h2><span class="count" id="cHot">0</span><span class="paused" hidden>en pause</span><button class="fbtn" data-filter="hot">Filtres<b></b></button></header>
+      <div class="cards" id="colHot"><div class="empty">Lecture de la chaîne…</div></div>
+    </section>
+    <section class="col" data-col="grad">
+      <header><h2>Gradués</h2><span class="count" id="cGrad">0</span><span class="paused" hidden>en pause</span><button class="fbtn" data-filter="grad">Filtres<b></b></button></header>
+      <div class="cards" id="colGrad"><div class="empty">Lecture de la chaîne…</div></div>
+    </section>
+  </div>
 </main>
 
-<main id="view-markets" class="view" hidden>
-  <div class="tablewrap">
-    <div class="tablehead"><h2>Pools Robinhood Chain</h2><small>classés par volume 24 h · source DexPaprika</small></div>
-    <table class="tbl" id="marketsTbl">
-      <thead><tr><th>Paire</th><th>DEX</th><th class="r">Prix</th><th class="r">5 min</th><th class="r">1 h</th><th class="r">24 h</th><th class="r">Volume 24 h</th><th class="r">Liquidité</th><th class="r">Tx 24 h</th></tr></thead>
-      <tbody><tr><td colspan="9" class="empty">Chargement…</td></tr></tbody>
-    </table>
+<main id="view-markets" class="view page" hidden>
+  <div class="toolbar">
+    <h1>Découvrir</h1><span class="muted small">pools Robinhood Chain par volume 24 h · source DexPaprika</span>
+    <div class="spacer"></div>
+    <label class="mini">Recherche <input id="mkQ" class="wide" placeholder="symbole"></label>
+    <label class="mini">Liquidité min $ <input id="mkLiq" inputmode="decimal"></label>
+    <label class="mini">DEX <select id="mkDex"><option value="">Tous</option></select></label>
   </div>
+  <div class="tablewrap"><table class="tbl" id="marketsTbl">
+    <thead><tr><th>Paire</th><th>DEX</th><th class="r">Prix</th><th class="r">5 min</th><th class="r">1 h</th><th class="r">24 h</th><th class="r">Volume 24 h</th><th class="r">Liquidité</th><th class="r">Tx 24 h</th></tr></thead>
+    <tbody><tr><td colspan="9" class="empty">Chargement…</td></tr></tbody>
+  </table></div>
+</main>
+
+<main id="view-track" class="view page" hidden>
+  <div class="toolbar"><h1>Suivi</h1><span class="muted small">tes favoris et les wallets que tu surveilles — gardés dans ce navigateur</span></div>
+  <div class="two">
+    <div class="tablewrap">
+      <div class="tablehead"><h2>Favoris</h2><small>clique l'étoile d'un token pour l'ajouter</small></div>
+      <table class="tbl"><thead><tr><th>Token</th><th class="r">Market cap</th><th class="r">Courbe</th><th class="r">Trades</th><th></th></tr></thead><tbody id="favTbl"></tbody></table>
+    </div>
+    <div class="tablewrap">
+      <div class="tablehead"><h2>Wallets suivis</h2>
+        <form id="trackForm" class="inline"><input id="trackAddr" placeholder="0x… adresse du wallet" spellcheck="false"><input id="trackName" placeholder="nom (optionnel)" maxlength="24"><button class="btn">Ajouter</button></form>
+      </div>
+      <div id="trackList" class="chips"></div>
+      <table class="tbl"><thead><tr><th>Âge</th><th>Wallet</th><th>Type</th><th>Token</th><th class="r">Montant</th></tr></thead><tbody id="trackTbl"></tbody></table>
+    </div>
+  </div>
+</main>
+
+<main id="view-portfolio" class="view page" hidden>
+  <div class="toolbar"><h1>Portfolio</h1><span class="muted small" id="pfSub">positions sur les courbes Pons, reconstruites depuis la chaîne</span><div class="spacer"></div><button class="btn" id="pfRefresh">Actualiser</button></div>
+  <div class="kpis" id="pfKpis"></div>
+  <div class="tablewrap"><table class="tbl">
+    <thead><tr><th>Token</th><th class="r">Solde</th><th class="r">Valeur</th><th class="r">Investi</th><th class="r">Vendu</th><th class="r">PnL</th><th></th></tr></thead>
+    <tbody id="pfTbl"><tr><td colspan="7" class="empty">Connecte ton wallet pour voir tes positions.</td></tr></tbody>
+  </table></div>
 </main>
 
 <main id="view-token" class="view" hidden>
@@ -70,24 +119,47 @@
   </div>
   <aside class="tk-side">
     <div class="panel" id="tradePanel"></div>
+    <div class="panel" id="posPanel" hidden></div>
     <div class="panel" id="infoPanel"></div>
   </aside>
 </main>
+
+<footer class="bar">
+  <button class="ic" id="settingsBtn" title="Réglages"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-2.9 1.2V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-2.9-1.2l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1A1.7 1.7 0 0 0 4.6 15H4a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.2-2.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1A1.7 1.7 0 0 0 11 4.1V4a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 2.9 1.2l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0 1.2 2.9h.1a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
+  <a class="ic" href="#portfolio" title="Portfolio">Portfolio</a>
+  <a class="ic" href="#track" title="Suivi">Suivi</a>
+  <span class="sep"></span>
+  <span class="q" title="Prix de l'ETH, lu on-chain dans le pool WETH/USDG"><i class="eth"></i>ETH <b id="ethUsd">—</b></span>
+  <span class="q" title="Prix du gas"><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 21V5a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v16M3 21h12M14 9h3a2 2 0 0 1 2 2v6a1.5 1.5 0 0 0 3 0V8l-3-3"/></svg><b id="gasTxt">—</b></span>
+  <span class="q" title="Lancements / trades vus depuis l'ouverture"><b id="statTxt">—</b></span>
+  <div class="spacer"></div>
+  <span class="q muted" id="blockTxt">bloc —</span>
+  <span class="status" id="rpcPill" title="État du RPC"><i></i><span id="rpcTxt">connexion…</span></span>
+  <a class="ic" href="https://github.com/M98product/terminal#readme" target="_blank" rel="noopener">Docs</a>
+  <span class="ic muted" title="Interface non-custodiale et expérimentale : tu signes chaque transaction dans ton wallet. Non affilié à Robinhood Markets, Inc. ni à Pons Labs. Les memecoins sont très risqués.">ⓘ Risques</span>
+</footer>
 
 <div class="modal" id="settings" hidden>
   <div class="sheet">
     <h3>Réglages</h3>
     <label>URL du RPC<input id="setRpc" spellcheck="false"></label>
-    <label>Slippage max (%)<input id="setSlip" type="number" min="0.1" max="50" step="0.1"></label>
-    <label>Montant du quick-buy (ETH)<input id="setQuick" type="number" min="0.0001" step="0.001"></label>
     <label class="chk"><input id="setLogos" type="checkbox"> Afficher les logos des tokens (chargés depuis l'URL fournie par le créateur)</label>
-    <p class="muted small">Le RPC public est limité en débit. Pour un usage intensif, mets ici l'URL d'un fournisseur (Chainstack, Alchemy, etc.). Les réglages sont gardés dans ce navigateur.</p>
-    <div class="row"><button class="btn ghost" id="setCancel">Annuler</button><button class="btn primary" id="setSave">Enregistrer</button></div>
+    <label class="chk"><input id="setSound" type="checkbox"> Notification quand un wallet suivi trade</label>
+    <p class="muted small">Le RPC public est limité en débit. Pour un usage intensif, mets ici l'URL d'un fournisseur (Chainstack, Alchemy…). Interface non-custodiale et expérimentale : tu signes chaque transaction dans ton wallet. Non affilié à Robinhood Markets, Inc. ni à Pons Labs.</p>
+    <div class="row"><button class="btn ghost" data-close>Annuler</button><button class="btn primary" id="setSave">Enregistrer</button></div>
+  </div>
+</div>
+
+<div class="modal" id="filters" hidden>
+  <div class="sheet">
+    <h3>Filtres</h3>
+    <div class="seg" id="fTabs"></div>
+    <div class="fgrid" id="fBody"></div>
+    <div class="row"><button class="btn ghost" id="fReset">Réinitialiser</button><div class="spacer"></div><button class="btn ghost" data-close>Fermer</button><button class="btn primary" id="fApply">Appliquer</button></div>
   </div>
 </div>
 
 <div class="toasts" id="toasts"></div>
-<footer class="foot">Interface non-custodiale et expérimentale — tu signes chaque transaction dans ton wallet. Non affilié à Robinhood Markets, Inc. ni à Pons Labs. Les memecoins sont très risqués.</footer>
 
 <script src="vendor/lightweight-charts.standalone.production.js"></script>
 <script src="app.js"></script>

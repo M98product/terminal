@@ -4,11 +4,15 @@ Terminal de trading non-custodial pour les tokens **Robinhood Chain** (chain ID 
 
 ## Ce que ça fait
 
-- **Pulse** : trois colonnes en direct — nouveaux lancements, courbes les plus avancées, tokens gradués (events `TokenLaunched`, `CurveBuy`/`CurveSell`, `PoolGraduated`).
-- **Vue token** : market cap, progression de la courbe, bougies construites à partir des trades on-chain, liste des trades en direct, infos et liens du token.
-- **Achat / vente sur la courbe** depuis ton wallet (MetaMask, Rabby…) : cotation produit-constant avec frais, taxe créateur et taxe anti-snipe, slippage réglable, quick-buy sur les cartes.
-- **Marchés** : top pools de la chaîne par volume (DexPaprika, optionnel — le reste marche sans).
-- **Réglages** : URL du RPC, slippage, montant du quick-buy, logos.
+- **Pulse** : trois colonnes en direct — nouveaux lancements, courbes les plus avancées, tokens gradués. Chaque colonne a ses **filtres** (market cap, progression, âge, trades, volume, devise, logo, liens, favoris) et son tri ; la colonne se fige quand la souris est dessus.
+- **Vue token** : market cap, progression de la courbe, bougies construites à partir des trades on-chain, trades en direct, ta position, infos et liens.
+- **Achat / vente sur la courbe** depuis ton wallet (MetaMask, Rabby…) : cotation avec frais, taxe créateur et taxe anti-snipe, slippage réglable, achat rapide sur les cartes.
+- **Portfolio** : le compte, c'est ton wallet. Positions, montant investi, vendu et PnL reconstruits depuis tes trades on-chain (≈ 10 derniers jours).
+- **Suivi** : favoris (étoile) et wallets surveillés, avec leurs achats/ventes en direct.
+- **Découvrir** : top pools de la chaîne par volume (DexPaprika, optionnel), avec recherche et filtres.
+- **Barre du bas** : prix de l'ETH (lu dans le pool WETH/USDG), gas, bloc, état de la connexion.
+
+Favoris, wallets suivis, filtres et réglages sont gardés dans le navigateur (pas de serveur, pas de compte e-mail).
 
 ## Lancer
 
@@ -30,6 +34,7 @@ Adresses et signatures tirées de la doc développeur Pons (docs.ponsfamily.com 
 - La cotation reproduit la formule décrite dans la doc Pons ; si elle s'écarte du contrat, la transaction échoue (`minTokensOut`) plutôt que de passer à un mauvais prix.
 - Les lancements en ETH sont traités comme natifs (`msg.value`) quand `pairToken` vaut l'adresse zéro ou WETH.
 - Pas encore d'exécution sur les tokens gradués (pools Uniswap v4 avec hook Pons) ni sur les tokens Pons v1.
+- Le portfolio valorise les tokens au prix de la courbe ; pour un token gradué c'est le dernier prix avant graduation, pas le prix Uniswap.
 - La fenêtre de Pulse couvre les ~3 dernières heures de lancements ; un token plus ancien s'ouvre via la recherche par adresse.
 
 ## Crédits
