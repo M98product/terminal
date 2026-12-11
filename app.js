@@ -225,7 +225,7 @@ async function boot() {
     await measureRates().catch(() => { });
   } catch { S.pools.clear(); loadSample(); }
   if (S.live) await Live.verify().catch(() => { });
-  if (Live.on() && window.ethereum) { try { const acc = await ethereum.request({ method: 'eth_accounts' }); if (acc[0]) { S.account = acc[0]; await Live.refresh(); } } catch { } }
+  await restoreWallet();
   S.ready = true; tickAll(); paintChrome(); route();
   setInterval(poll, CFG.poll);
 }
@@ -332,35 +332,78 @@ function simulate(p, c, o) {
 }
 
 /* ---------- wallet (read only: an address and its ETH balance) ---------- */
+/* Wallets announce themselves (EIP-6963); window.ethereum is the fallback. The chosen one is used for everything. */
+const WALLETS = new Map();
+window.addEventListener('eip6963:announceProvider', e => { const d = e.detail; if (d?.info?.uuid && d.provider) WALLETS.set(d.info.uuid, d); });
+window.dispatchEvent(new Event('eip6963:requestProvider'));
+const eth = () => S.eth || window.ethereum || null;
+const walletIcon = i => typeof i === 'string' && /^data:image\/(png|svg\+xml|jpeg|webp|gif);/.test(i) ? i : '';
+function useWallet(d) {
+  S.eth = d.provider; S.wallet = d.info || null; DB.wallet = d.info?.rdns || ''; DB.off = false; save();
+  if (S.eth.on && !S.eth.__lox) { S.eth.__lox = true;
+    S.eth.on('accountsChanged', async a => { S.account = a?.[0] || null; S.ethBal = null; Live.st.pos = []; Live.st.loaded = false; if (S.account) await afterConnect(); paintChrome(); route(); });
+    S.eth.on('chainChanged', () => { paintChrome(); }); }
+}
+async function pickWallet() {
+  window.dispatchEvent(new Event('eip6963:requestProvider')); await new Promise(r => setTimeout(r, 120));
+  const list = [...WALLETS.values()];
+  if (!list.length) return window.ethereum ? { provider: window.ethereum, info: null } : null;
+  if (list.length === 1) return list[0];
+  return new Promise(res => {
+    const m = $('modal'); m.hidden = false;
+    m.innerHTML = `<div class="glass dialog" role="dialog" aria-modal="true" aria-label="Choose a wallet"><h2>Choose a wallet</h2><div class="wallets">${list.map((d, i) => `<button type="button" class="walletopt" data-w="${i}">${walletIcon(d.info.icon) ? `<img src="${walletIcon(d.info.icon)}" alt="" width="32" height="32">` : '<i></i>'}<span>${esc(d.info.name || 'Wallet')}</span></button>`).join('')}</div><div class="acts end"><button type="button" class="btn light" data-x>Cancel</button></div></div>`;
+    const done = v => { m.hidden = true; m.innerHTML = ''; res(v); };
+    m.querySelectorAll('[data-w]').forEach(b => b.onclick = () => done(list[+b.dataset.w])); m.querySelector('[data-x]').onclick = () => done(undefined); m.querySelector('[data-w]').focus();
+  });
+}
+function noWallet() {
+  const m = $('modal'), mobile = /Android|iPhone|iPad/i.test(navigator.userAgent), here = location.host + location.pathname; m.hidden = false;
+  m.innerHTML = `<div class="glass dialog" role="dialog" aria-modal="true" aria-label="No wallet found"><h2>No wallet found in this browser</h2><div class="dbody"><p>${mobile ? 'On a phone, open this site inside your wallet app\'s own browser. The buttons below do that.' : 'Install a wallet extension such as MetaMask or Rabby, unlock it, then reload this page.'}</p></div><div class="acts end">${mobile ? `<a class="btn light" href="https://metamask.app.link/dapp/${esc(here)}">Open in MetaMask</a><a class="btn light" href="https://link.trustwallet.com/open_url?coin_id=60&url=${encodeURIComponent(location.href)}">Open in Trust Wallet</a>` : '<a class="btn light" href="https://metamask.io/download/" target="_blank" rel="noopener noreferrer">Get MetaMask</a><a class="btn light" href="https://rabby.io/" target="_blank" rel="noopener noreferrer">Get Rabby</a>'}<button type="button" class="btn dark" data-x>Close</button></div></div>`;
+  m.querySelector('[data-x]').onclick = () => { m.hidden = true; m.innerHTML = ''; };
+}
+const chainParams = () => ({ chainId: CFG.chainHex, chainName: CFG.chainName, nativeCurrency: { name: 'Ether', symbol: 'ETH', decimals: 18 }, rpcUrls: [CFG.rpcDefault], blockExplorerUrls: [CFG.explorer] });
+async function onChain() { try { return parseInt(await eth().request({ method: 'eth_chainId' }), 16) === CFG.chainId; } catch { return false; } }
 async function switchChain() {
-  try { await ethereum.request({ method: 'wallet_switchEthereumChain', params: [{ chainId: CFG.chainHex }] }); }
-  catch (e) { if (e.code !== 4902) throw e; await ethereum.request({ method: 'wallet_addEthereumChain', params: [{ chainId: CFG.chainHex, chainName: CFG.chainName, nativeCurrency: { name: 'Ether', symbol: 'ETH', decimals: 18 }, rpcUrls: [CFG.rpcDefault], blockExplorerUrls: [CFG.explorer] }] }); }
+  if (await onChain()) return;
+  try { await eth().request({ method: 'wallet_switchEthereumChain', params: [{ chainId: CFG.chainHex }] }); }
+  catch (e) { if (e.code === 4001) throw e; await eth().request({ method: 'wallet_addEthereumChain', params: [chainParams()] }); }   // unknown chain: wallets disagree on the error code, so offer to add it
+  if (!await onChain()) throw new Error('Your wallet is still on another network. Switch it to Robinhood Chain.');
+}
+async function afterConnect() {
+  try { const [b] = await batch([['eth_getBalance', [S.account, 'latest']]]); if (b) S.ethBal = Number(BigInt(b)) / 1e18; } catch { }
+  if (Live.on()) await Live.refresh().catch(() => { });
 }
 async function connect() {
-  if (S.account) { S.account = null; S.ethBal = null; Live.st.pos = []; Live.st.loaded = false; paintChrome(); return route(); }
-  if (!window.ethereum) return toast('No wallet found in this browser. Paper mode works without one.', true);
+  if (S.account) { S.account = null; S.ethBal = null; DB.wallet = ''; DB.off = true; save(); Live.st.pos = []; Live.st.loaded = false; paintChrome(); return route(); }
+  const d = await pickWallet(); if (d === undefined) return; if (!d) return noWallet();
+  useWallet(d);
   try {
-    const acc = await ethereum.request({ method: 'eth_requestAccounts' }); S.account = acc[0];
-    await switchChain();
-    try { const [b] = await batch([['eth_getBalance', [S.account, 'latest']]]); if (b) S.ethBal = Number(BigInt(b)) / 1e18; } catch { }
-    if (Live.on()) { await Live.verify(); await Live.refresh().catch(() => { }); }
-    toast('Wallet connected.');
+    const acc = await eth().request({ method: 'eth_requestAccounts' }); if (!acc?.[0]) throw new Error('The wallet returned no account.');
+    S.account = acc[0]; await afterConnect();
+    try { await switchChain(); toast('Wallet connected on Robinhood Chain.'); } catch (e) { toast(e.code === 4001 ? 'Connected, but your wallet is on another network. Switch it to Robinhood Chain before signing.' : (e.message || 'Connected, but the network could not be switched.'), true); }
   } catch (e) { toast(e.code === 4001 ? 'Connection request rejected.' : (e.message || 'Could not connect the wallet.'), true); }
   paintChrome(); route();
+}
+async function restoreWallet() {
+  await new Promise(r => setTimeout(r, 150));
+  if (DB.off) return;
+  const d = [...WALLETS.values()].find(x => x.info?.rdns && x.info.rdns === DB.wallet) || (!WALLETS.size && window.ethereum ? { provider: window.ethereum, info: null } : null);
+  if (!d) return; try { const acc = await d.provider.request({ method: 'eth_accounts' }); if (acc?.[0]) { useWallet(d); S.account = acc[0]; await afterConnect(); } } catch { }
 }
 
 /* ---------- chrome ---------- */
 function paintChrome() {
   const c = $('chain'); c.className = 'chain ' + (S.live ? (S.stale ? 'warn' : 'ok') : S.live === false ? 'warn' : '');
+  document.body.classList.toggle('paperon', !Live.on());
   $('chainTxt').textContent = S.live ? (S.stale ? 'Chain not answering' : 'ETH ' + usd(S.ethUsd).replace(/\.\d+$/, '') + ' · block ' + S.block.toLocaleString('en-US')) : S.live === false ? 'Sample data' : 'Connecting';
   const av = a => { const h = parseInt(a.slice(2, 8), 16); return `<i class="av" style="background:conic-gradient(from ${h % 360}deg,hsl(${h % 360} 55% 70%),hsl(${(h >> 8) % 360} 50% 62%),hsl(${(h >> 16) % 360} 60% 78%),hsl(${h % 360} 55% 70%))"></i>`; };
-  $('walletBtn').innerHTML = S.account ? av(S.account) + esc(short(S.account) + (S.ethBal != null ? ' · ' + S.ethBal.toFixed(3) + ' ETH' : '')) : 'Connect wallet';
+  $('walletBtn').innerHTML = S.account ? (walletIcon(S.wallet?.icon) ? `<img class="av" src="${walletIcon(S.wallet.icon)}" alt="">` : av(S.account)) + esc(short(S.account) + (S.ethBal != null ? ' · ' + S.ethBal.toFixed(3) + ' ETH' : '')) : 'Connect wallet';
   const ca = $('caBtn'), tk = CFG.token;
   if (isAddr(tk.ca)) { ca.innerHTML = `${tk.symbol ? '<b>$' + esc(tk.symbol) + '</b> ' : '<b>CA</b> '}<span>${short(tk.ca)}</span>${COPY}`; ca.dataset.copy = tk.ca; ca.title = 'Copy the contract address ' + tk.ca; ca.removeAttribute('aria-disabled'); }
   else { ca.innerHTML = '<b>CA</b> <span>soon</span>'; ca.setAttribute('aria-disabled', 'true'); ca.title = 'The contract address will be listed here once the token exists.'; delete ca.dataset.copy; }
   const dx = $('dexLink'); dx.hidden = !tk.dex; if (tk.dex) dx.href = tk.dex;
-  $('walletBtn').title = S.account ? 'Click to disconnect' : '';
-  const mb = $('modeBtn'); mb.textContent = Live.on() ? 'Live' : 'Paper mode'; mb.className = 'pill mode ' + (Live.on() ? 'livemode' : 'paper'); mb.title = Live.on() ? 'Real funds from your wallet. Click to go back to paper mode.' : 'Positions are simulated in this browser. Click to use real funds.';
+  $('walletBtn').title = S.account ? (S.wallet?.name ? S.wallet.name + ': ' : '') + S.account + '. Click to disconnect.' : '';
+  const mb = $('modeBtn'); mb.textContent = Live.on() ? 'Practice with paper funds' : DB.mode === 'paper' ? 'Back to real funds' : 'Paper mode is on'; mb.className = 'modelink'; mb.title = Live.on() ? 'Real funds from your wallet. Click to go back to paper mode.' : 'Positions are simulated in this browser. Click to use real funds.';
   const n = $('notice');
   if (S.live === false) { n.hidden = false; n.innerHTML = 'Robinhood Chain did not answer, so these are sample numbers and only paper mode works. <button class="link" data-act="retry">Try again</button> <button class="link" data-act="rpc">Use another RPC</button>'; }
   else if (DB.mode === 'live' && Live.st.ok === false) { n.hidden = false; n.textContent = 'Live mode is off for now: ' + Live.st.why + ' Paper mode is shown instead.'; }

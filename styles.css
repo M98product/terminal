@@ -185,7 +185,6 @@ legend{font-size:13px;font-weight:500;color:#4c4455;margin-bottom:6px;padding:0}
   .poolgrid{grid-template-columns:1fr}.deposit{position:static}
   .steps ol,.facts{grid-template-columns:1fr}.docs{grid-template-columns:1fr;gap:20px}.docs aside nav{position:static;display:flex;flex-wrap:wrap}
   .addpool{grid-template-columns:1fr}.simgrid{grid-template-columns:repeat(2,1fr)}.simgrid .lead{grid-column:1/-1}
-  .chain{display:none}
 }
 @media (max-width:700px){
   .wrap{width:calc(100% - 32px)}.nav{height:68px;gap:10px}
@@ -260,7 +259,7 @@ button.pill{cursor:pointer;font-family:inherit}
 .dex{font-size:12.5px;font-weight:500;color:#4c4455;text-decoration:none}.dex:hover{text-decoration:underline}
 .chips{display:flex;gap:6px;flex-wrap:wrap;margin-top:12px}.chip{padding:6px 10px;font-size:12px}.chip span{color:var(--dim)}
 .av{display:inline-block;width:18px;height:18px;border-radius:50%;box-shadow:0 0 0 1.5px #fff}
-@media (max-width:1180px){.chain,.dex{display:none}}
+@media (max-width:1180px){.dex{display:none}}
 @media (max-width:900px){
   .links{position:absolute;top:70px;left:16px;right:16px;margin:0;flex-direction:column;background:#fff;border-radius:18px;padding:10px;box-shadow:var(--shadow);display:none;z-index:30}.links.open{display:flex}
   .menu{display:grid;gap:5px;background:#fff;border:1px solid var(--line);border-radius:12px;width:42px;height:42px;place-content:center;cursor:pointer}.menu span{display:block;width:18px;height:2px;background:var(--ink);border-radius:2px}
@@ -271,3 +270,13 @@ button.pill{cursor:pointer;font-family:inherit}
 }
 
 main:focus,main:focus-visible{outline:0}
+
+/* status and practice switch live in the footer; a quiet tag shows only while paper funds are in use */
+.footstatus{display:flex;gap:22px;align-items:center;flex-wrap:wrap;margin:0 0 14px}
+.modelink{background:none;border:0;padding:0;font:500 12.5px/1 var(--sans);color:var(--plum);text-decoration:underline;cursor:pointer}
+body.paperon .right::before{content:"Paper funds";font:600 12px/1 var(--sans);padding:6px 11px;border-radius:999px;background:var(--gold-soft);color:#7a5730;border:1px solid #ead9c0;white-space:nowrap}
+.wallets{display:grid;gap:8px;margin:6px 0}
+.walletopt{display:flex;align-items:center;gap:12px;padding:12px 14px;border-radius:14px;border:1px solid var(--line);background:#fff;font:600 15px/1 var(--sans);color:var(--ink);cursor:pointer;text-align:left}
+.walletopt:hover{border-color:#cfbfd6;background:#faf5fb}.walletopt img,.walletopt i{width:32px;height:32px;border-radius:9px;background:#f0e8f3}
+img.av{object-fit:cover;border-radius:6px;background:#fff}
+@media (max-width:560px){body.paperon .right::before{order:5}}

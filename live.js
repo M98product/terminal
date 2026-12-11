@@ -114,9 +114,9 @@ const Live = {
 
   /* ---- transactions ---- */
   async send(tx) {
-    if (!window.ethereum || !S.account) throw new Error('Connect a wallet first.');
-    if (parseInt(await ethereum.request({ method: 'eth_chainId' }), 16) !== CFG.chainId) await switchChain();
-    const hash = await ethereum.request({ method: 'eth_sendTransaction', params: [{ from: S.account, ...tx }] });
+    if (!eth() || !S.account) throw new Error('Connect a wallet first.');
+    await switchChain();
+    const hash = await eth().request({ method: 'eth_sendTransaction', params: [{ from: S.account, ...tx }] });
     for (let i = 0; i < 150; i++) {
       await new Promise(r => setTimeout(r, Live.wait || 1200));
       let r = null; try { [r] = await batch([['eth_getTransactionReceipt', [hash]]]); } catch { }
