@@ -19,7 +19,7 @@ It is a fully static site: no backend, no API key, no contract of its own. The h
 - **Dashboard** — paper: gas tank, positions, move / edit / add funds / claim / close, activity log with CSV export. Live: the wallet's positions read from the position manager, with move / claim / close.
 - **Docs** — bands, moves, the two modes, risks.
 - **Header** — the project token's contract address with one-click copy (set `CFG.token` in `app.js`: `ca`, `symbol`, `dex`; it reads “CA soon” while empty), the paper/live switch and the wallet. Pool and token addresses on each pool page copy the same way.
-- **Token logos** — WETH, USDG and cbBTC are bundled in `assets/tokens/` (from the Trust Wallet and SmolDapp open token-asset repositories); stock tickers and other tokens load from logoapi.sh, Dexscreener and two fallbacks; a lettered circle stays when none loads. `assets/pfp.png` is the logo as a square profile picture.
+- **Token logos** — WETH, USDG and cbBTC are bundled in `assets/tokens/` (from the Trust Wallet and SmolDapp open token-asset repositories); stock tickers and other tokens load from logoapi.sh, Dexscreener and two fallbacks; a lettered circle stays when none loads. `assets/logo.png` is the round logo (the statue's head on green) and `assets/pfp.png` the same as a square profile picture.
 
 ## How a move works
 

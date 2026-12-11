@@ -23,7 +23,7 @@ small{font-size:12px;color:var(--dim);font-weight:400}
 /* header */
 .top{position:relative;z-index:20}
 .nav{display:flex;align-items:center;gap:28px;height:84px}
-.brand .mark{border-radius:27%;box-shadow:0 4px 12px rgba(40,37,45,.22)}
+.brand .mark{border-radius:50%;box-shadow:0 0 0 2px #fff,0 4px 12px rgba(40,37,45,.22)}
 .brand{display:inline-flex;align-items:center;gap:11px;text-decoration:none;font:600 25px/1 var(--serif);letter-spacing:-.045em}
 .brand.small{font-size:21px}
 .links{display:flex;gap:6px;margin-left:10px}
