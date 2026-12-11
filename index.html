@@ -5,8 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#e9e0ec">
 <title>Loxley — Automated liquidity for Robinhood Chain</title>
-<meta name="description" content="Loxley places your liquidity in a price band on Robinhood Chain and a keeper moves the band when the price leaves it. Paper mode: live chain data, no real funds.">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2328252d'/%3E%3Cpath d='M12 5.5C21 9 21 23 12 26.5' fill='none' stroke='%23f4eef5' stroke-width='2.6' stroke-linecap='round'/%3E%3Cpath d='M12 5.5v21' stroke='%23f4eef5' stroke-width='1.3'/%3E%3Cpath d='M6 16h19m-4.2-3.6L25 16l-4.2 3.6' fill='none' stroke='%238fc7a2' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<meta name="description" content="Loxley places your liquidity in a price band on Robinhood Chain and moves the band when the price leaves it, without swapping. Paper mode with live chain data, or live mode from your own wallet.">
+<link rel="icon" type="image/svg+xml" href="assets/logo.svg">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Newsreader:opsz,wght@6..72,400;6..72,500;6..72,600&display=swap" rel="stylesheet">
@@ -18,12 +18,7 @@
 <header class="top">
   <nav class="wrap nav" aria-label="Main">
     <a class="brand" href="#/" aria-label="Loxley home">
-      <svg class="mark" viewBox="0 0 32 32" width="34" height="34" aria-hidden="true">
-        <rect width="32" height="32" rx="8" fill="#28252d"/>
-        <path d="M12 5.5C21 9 21 23 12 26.5" fill="none" stroke="#f4eef5" stroke-width="2.6" stroke-linecap="round"/>
-        <path d="M12 5.5v21" stroke="#f4eef5" stroke-width="1.3"/>
-        <path d="M6 16h19m-4.2-3.6L25 16l-4.2 3.6" fill="none" stroke="#8fc7a2" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
-      </svg>
+      <img class="mark" src="assets/logo.svg" width="38" height="38" alt="">
       <span>loxley</span>
     </a>
     <div class="links" id="links">
@@ -33,7 +28,7 @@
     </div>
     <div class="right">
       <span class="chain" id="chain" title="Where the numbers on this page come from"><i></i><span id="chainTxt">Connecting</span></span>
-      <a class="pill paper" href="#/docs" title="Positions are simulated in this browser. No real funds move.">Paper mode</a>
+      <button class="pill mode paper" id="modeBtn" type="button" data-act="mode">Paper mode</button>
       <button class="btn ghost" id="walletBtn" type="button">Connect wallet</button>
       <button class="menu" id="menuBtn" type="button" aria-label="Menu" aria-expanded="false" aria-controls="links"><span></span><span></span></button>
     </div>
@@ -46,14 +41,14 @@
 <footer class="foot">
   <div class="wrap footgrid">
     <div>
-      <a class="brand small" href="#/"><span>loxley</span></a>
+      <a class="brand small" href="#/"><img class="mark" src="assets/logo.svg" width="28" height="28" alt=""><span>loxley</span></a>
       <p>Automated liquidity for Robinhood Chain (chain 4663). An independent project, not affiliated with Robinhood Markets, Inc.</p>
     </div>
     <div class="footlinks">
       <a href="#/pools">Pools</a><a href="#/dashboard">Dashboard</a><a href="#/docs">Docs</a>
       <a href="https://github.com/M98product/terminal" target="_blank" rel="noopener noreferrer">GitHub</a>
     </div>
-    <p class="fine">Paper mode. Prices, pool depth and gas are read from the chain; positions, the keeper and the gas tank are simulated in your browser. Nothing here is financial advice.</p>
+    <p class="fine">Prices, pool depth and gas are read from the chain. In paper mode positions are simulated in your browser; in live mode they are Uniswap V3 positions held by your own wallet. Nothing here is financial advice.</p>
   </div>
 </footer>
 
@@ -61,6 +56,8 @@
 <div class="modal" id="modal" hidden></div>
 
 <script src="vendor/lightweight-charts.standalone.production.js"></script>
+<script src="live.js"></script>
+<script src="fx.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

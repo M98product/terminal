@@ -6,6 +6,8 @@
 const CFG = {
   chainId: 4663, chainHex: '0x1237', chainName: 'Robinhood Chain',
   rpcDefault: 'https://rpc.mainnet.chain.robinhood.com',
+  rpcBackup: ['https://robinhood-rpc.publicnode.com'],
+  npm: '0x73991a25c818bf1f1128deaab1492d45638de0d3',           // Uniswap V3 NonfungiblePositionManager (checked on-chain before live mode is offered)
   explorer: 'https://robinhoodchain.blockscout.com',
   weth: '0x0bd7d308f8e1639fab988df18a8011f41eacad73',
   usdg: '0x5fc5360d0400a0fd4f2af552add042d716f1d168',
@@ -32,7 +34,7 @@ const CFG = {
 };
 const SEL = {
   token0: '0x0dfe1681', token1: '0xd21220a7', fee: '0xddca3f43', liquidity: '0x1a686502', slot0: '0x3850c7bd',
-  fg0: '0xf3058399', fg1: '0x46141319', symbol: '0x95d89b41', decimals: '0x313ce567', balanceOf: '0x70a08231',
+  fg0: '0xf3058399', fg1: '0x46141319', tickSpacing: '0xd0c93a7c', symbol: '0x95d89b41', decimals: '0x313ce567', balanceOf: '0x70a08231',
 };
 
 /* ---------- small helpers ---------- */
@@ -53,7 +55,7 @@ function toast(msg, bad) { const d = document.createElement('div'); d.className 
 
 /* ---------- saved state (this browser only) ---------- */
 const KEY = 'loxley.paper.v1';
-const fresh = () => ({ bal: { USDG: 10000, WETH: 3, ETH: 0.25 }, tank: 0, positions: [], closed: [], log: [], custom: [], rpc: '', seq: 1 });
+const fresh = () => ({ bal: { USDG: 10000, WETH: 3, ETH: 0.25 }, tank: 0, positions: [], closed: [], log: [], custom: [], rpc: '', seq: 1, mode: 'paper', liveMeta: {} });
 let DB = fresh();
 try { const j = JSON.parse(localStorage.getItem(KEY) || 'null'); if (j && j.bal) DB = Object.assign(fresh(), j); } catch { }
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify(DB)); } catch { } };
@@ -64,13 +66,19 @@ const S = { live: null, ethUsd: null, gasWei: null, block: null, account: null, 
 /* ---------- chain ---------- */
 let rid = 0;
 const rpcUrl = () => DB.rpc || CFG.rpcDefault;
-async function post(body) {
-  const ctl = new AbortController(), tm = setTimeout(() => ctl.abort(), 9000);
-  try {
-    const r = await fetch(rpcUrl(), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal: ctl.signal });
-    if (!r.ok) throw new Error('RPC HTTP ' + r.status);
-    return await r.json();
-  } finally { clearTimeout(tm); }
+const rpcList = () => [...new Set([DB.rpc || CFG.rpcDefault, CFG.rpcDefault, ...CFG.rpcBackup])];
+let rpcAt = 0;
+async function post(body) {                 // tries the next endpoint when one does not answer
+  const list = rpcList(); let err;
+  for (let k = 0; k < list.length; k++) {
+    const i = (rpcAt + k) % list.length, ctl = new AbortController(), tm = setTimeout(() => ctl.abort(), 9000);
+    try {
+      const r = await fetch(list[i], { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal: ctl.signal });
+      if (!r.ok) throw new Error('RPC HTTP ' + r.status);
+      const j = await r.json(); rpcAt = i; return j;
+    } catch (e) { err = e; } finally { clearTimeout(tm); }
+  }
+  throw err;
 }
 async function batch(calls) {              // [[method, params], …] → results, null where a call failed
   const out = new Array(calls.length).fill(null);
@@ -104,7 +112,7 @@ const sqrtToPrice = (sq, d0, d1) => { const x = Number(sq) / 2 ** 96; return x *
 const quoteUsd = p => p.quoteSym === 'USDG' ? 1 : S.ethUsd;
 
 function applySlot(p, slot, liq, fg0, fg1) {
-  if (okWord(slot)) { const p01 = sqrtToPrice(W(slot, 0), p.t0.dec, p.t1.dec); if (p01 > 0 && isFinite(p01)) p.P = p.quoteIs1 ? p01 : 1 / p01; }
+  if (okWord(slot)) { const p01 = sqrtToPrice(W(slot, 0), p.t0.dec, p.t1.dec); if (p01 > 0 && isFinite(p01)) { p.P = p.quoteIs1 ? p01 : 1 / p01; p.sq = W(slot, 0).toString(); const t = slot.length >= 130 ? W(slot, 1) : 0n; p.tick = Number(t >> 255n ? t - (1n << 256n) : t); } }
   if (okWord(liq)) p.L = Number(W(liq, 0)) / 10 ** ((p.t0.dec + p.t1.dec) / 2);
   if (okWord(fg0) && okWord(fg1)) p.fg = [W(fg0, 0).toString(), W(fg1, 0).toString()];
 }
@@ -117,9 +125,9 @@ function feeDelta(p, from, to) {
   return p.quoteIs1 ? { b: f0, q: f1 } : { b: f1, q: f0 };
 }
 async function readPools(ids) {
-  const a = await batch(ids.flatMap(id => [call(id, SEL.token0), call(id, SEL.token1), call(id, SEL.fee)]));
+  const a = await batch(ids.flatMap(id => [call(id, SEL.token0), call(id, SEL.token1), call(id, SEL.fee), call(id, SEL.tickSpacing)]));
   const found = [];
-  ids.forEach((id, i) => { const [t0, t1, fee] = a.slice(i * 3, i * 3 + 3); if (okWord(t0) && okWord(t1) && okWord(fee)) found.push({ id, t0: { a: '0x' + t0.slice(26) }, t1: { a: '0x' + t1.slice(26) }, fee: Number(W(fee, 0)) / 1e6 }); });
+  ids.forEach((id, i) => { const [t0, t1, fee, ts] = a.slice(i * 4, i * 4 + 4); if (okWord(t0) && okWord(t1) && okWord(fee)) found.push({ id, t0: { a: '0x' + t0.slice(26) }, t1: { a: '0x' + t1.slice(26) }, fee: Number(W(fee, 0)) / 1e6, spacing: okWord(ts) ? Number(W(ts, 0)) || 1 : 1 }); });
   const b = await batch(found.flatMap(p => [call(p.t0.a, SEL.symbol), call(p.t1.a, SEL.symbol), call(p.t0.a, SEL.decimals), call(p.t1.a, SEL.decimals), call(p.t0.a, SEL.balanceOf + pad(p.id)), call(p.t1.a, SEL.balanceOf + pad(p.id))]));
   const out = [];
   found.forEach((p, i) => {
@@ -198,12 +206,15 @@ async function boot() {
     await refreshChain();
     await measureRates().catch(() => { });
   } catch { S.pools.clear(); loadSample(); }
+  if (DB.mode === 'live' && S.live && window.ethereum) { try { const acc = await ethereum.request({ method: 'eth_accounts' }); if (acc[0]) { S.account = acc[0]; await Live.verify(); await Live.refresh(); } } catch { } }
+  if (DB.mode === 'live' && !S.live) DB.mode = 'paper';
   S.ready = true; tickAll(); paintChrome(); route();
   setInterval(poll, CFG.poll);
 }
 async function poll() {
   if (S.live) { try { await refreshChain(); } catch { S.stale = true; paintChrome(); return; } S.stale = false; }
   else if (S.live === false) for (const p of S.pools.values()) { const r = rng(Date.now() & 0xffff ^ p.id.charCodeAt(5)); p.P *= 1 + (r() - .5) * .0016; }   // sample prices drift so the page stays alive
+  if (Live.on() && S.account) await Live.refresh().catch(() => { });
   tickAll(); paintChrome(); paintLive();
 }
 
@@ -303,17 +314,21 @@ function simulate(p, c, o) {
 }
 
 /* ---------- wallet (read only: an address and its ETH balance) ---------- */
+async function switchChain() {
+  try { await ethereum.request({ method: 'wallet_switchEthereumChain', params: [{ chainId: CFG.chainHex }] }); }
+  catch (e) { if (e.code !== 4902) throw e; await ethereum.request({ method: 'wallet_addEthereumChain', params: [{ chainId: CFG.chainHex, chainName: CFG.chainName, nativeCurrency: { name: 'Ether', symbol: 'ETH', decimals: 18 }, rpcUrls: [CFG.rpcDefault], blockExplorerUrls: [CFG.explorer] }] }); }
+}
 async function connect() {
-  if (S.account) { S.account = null; S.ethBal = null; return paintChrome(); }
+  if (S.account) { S.account = null; S.ethBal = null; Live.st.pos = []; Live.st.loaded = false; paintChrome(); return route(); }
   if (!window.ethereum) return toast('No wallet found in this browser. Paper mode works without one.', true);
   try {
     const acc = await ethereum.request({ method: 'eth_requestAccounts' }); S.account = acc[0];
-    try { await ethereum.request({ method: 'wallet_switchEthereumChain', params: [{ chainId: CFG.chainHex }] }); }
-    catch (e) { if (e.code === 4902) await ethereum.request({ method: 'wallet_addEthereumChain', params: [{ chainId: CFG.chainHex, chainName: CFG.chainName, nativeCurrency: { name: 'Ether', symbol: 'ETH', decimals: 18 }, rpcUrls: [CFG.rpcDefault], blockExplorerUrls: [CFG.explorer] }] }); }
+    await switchChain();
     try { const [b] = await batch([['eth_getBalance', [S.account, 'latest']]]); if (b) S.ethBal = Number(BigInt(b)) / 1e18; } catch { }
-    toast('Wallet connected. Paper mode sends no transactions.');
+    if (Live.on()) { await Live.verify(); await Live.refresh().catch(() => { }); }
+    toast('Wallet connected.');
   } catch (e) { toast(e.code === 4001 ? 'Connection request rejected.' : (e.message || 'Could not connect the wallet.'), true); }
-  paintChrome();
+  paintChrome(); route();
 }
 
 /* ---------- chrome ---------- */
@@ -322,6 +337,7 @@ function paintChrome() {
   $('chainTxt').textContent = S.live ? (S.stale ? 'Chain not answering' : 'ETH ' + usd(S.ethUsd).replace(/\.\d+$/, '') + ' · block ' + S.block.toLocaleString('en-US')) : S.live === false ? 'Sample data' : 'Connecting';
   $('walletBtn').textContent = S.account ? short(S.account) + (S.ethBal != null ? ' · ' + S.ethBal.toFixed(3) + ' ETH' : '') : 'Connect wallet';
   $('walletBtn').title = S.account ? 'Click to disconnect' : '';
+  const mb = $('modeBtn'); mb.textContent = Live.on() ? 'Live mode' : 'Paper mode'; mb.className = 'pill mode ' + (Live.on() ? 'livemode' : 'paper'); mb.title = Live.on() ? 'Real funds from your wallet. Click to go back to paper mode.' : 'Positions are simulated in this browser. Click to use real funds.';
   const n = $('notice');
   if (S.live === false) { n.hidden = false; n.innerHTML = 'Robinhood Chain did not answer, so these are sample numbers, not live ones. <button class="link" data-act="retry">Try again</button> <button class="link" data-act="rpc">Use another RPC</button>'; } else n.hidden = true;
 }
@@ -342,27 +358,36 @@ V.home = () => {
   <div class="wrap herogrid">
     <div class="herocopy">
       <h1>Liquidity that keeps its aim.</h1>
-      <p class="lede">Loxley places your liquidity in a price band on Robinhood Chain. When the price leaves the band, a keeper moves it back, without selling what you hold.</p>
+      <p class="lede">Loxley places your liquidity in a price band on Robinhood Chain. When the price leaves the band, the band is placed back against the price, without selling what you hold.</p>
       <div class="cta"><a class="btn dark" href="#/pools">Open the pools</a><a class="btn light" href="#/docs">How it works</a></div>
-      <p class="papernote">Paper mode: live prices and pool depth, simulated positions. No real funds move.</p>
+      <p class="papernote">Start in paper mode with live prices and simulated funds. Switch to live mode to open real Uniswap V3 positions from your wallet.</p>
     </div>
     <div class="glass herocard" id="heroCard">${p ? heroCard(p) : ''}</div>
   </div>
 </section>
 <section class="steps wrap">
-  <h2>From a pool to a kept position</h2>
+  <h2 data-rv>From a pool to a kept position</h2>
   <ol>
-    <li><span>1</span><h3>Pick a pool</h3><p>Each pool shows its price, its depth and what its liquidity earned in fees over the last day, read from the chain.</p></li>
-    <li><span>2</span><h3>Set a band</h3><p>A band is a price floor and ceiling. Run it over the pool's recent prices first, then deposit one token.</p></li>
-    <li><span>3</span><h3>The keeper keeps it</h3><p>After the delay you chose, the keeper places the band against the new price. It pays gas from your tank and never swaps.</p></li>
+    <li data-rv="flip" style="--i:0"><span>1</span><h3>Pick a pool</h3><p>Each pool shows its price, its depth and what its liquidity earned in fees over the last day, read from the chain.</p></li>
+    <li data-rv="flip" style="--i:1"><span>2</span><h3>Set a band</h3><p>A band is a price floor and ceiling. Run it over the pool's recent prices first, then deposit.</p></li>
+    <li data-rv="flip" style="--i:2"><span>3</span><h3>Keep it at the price</h3><p>When the price leaves the band, it is placed against the new price with what it already holds. Nothing is swapped.</p></li>
   </ol>
 </section>
-<section class="wrap facts">
-  <div class="glass fact"><h3>A move costs gas, and only gas</h3><p>Most managers sell half of your position at every rebalance, which turns a paper loss into a real one. Loxley places what you already hold beside the price and waits for it to come back.</p></div>
-  <div class="glass fact"><h3>Fees counted from the chain</h3><p>Earnings are measured from the pool's own fee counters, block by block, for the share of liquidity your band holds. They are not a projected APR.</p></div>
-  <div class="glass fact"><h3>You set the limits</h3><p>Width, delay, automatic moves, compounding and an optional stop price are yours to change on a live position. The keeper stops when the tank is empty; nothing is sold.</p></div>
+<section class="wrap depth">
+  <div class="depthcopy" data-rv>
+    <h2>The same money, deeper where the price is</h2>
+    <p>Spread over every price, most liquidity sits where nothing trades. A band stacks it around the price, so each trade passing through pays you more. The narrower the band, the taller the stack, and the sooner the price can walk off it.</p>
+    <div class="seg" role="group" aria-label="Band width"><button type="button" data-depth="0">Every price</button><button type="button" data-depth="30">30% band</button><button type="button" data-depth="10">10% band</button><button type="button" data-depth="3">3% band</button></div>
+    <p class="depthnum"><b id="depthX">1×</b> <span id="depthT"></span></p>
+  </div>
+  <div class="scene" data-rv aria-hidden="true"><div class="floor" id="floor"></div></div>
 </section>
-<section class="wrap risk">
+<section class="wrap facts">
+  <div data-rv style="--i:0"><div class="glass fact" data-tilt><h3>A move costs gas, and only gas</h3><p>Most managers sell half of your position at every rebalance, which turns a paper loss into a real one. Loxley places what you already hold beside the price and waits for it to come back.</p></div></div>
+  <div data-rv style="--i:1"><div class="glass fact" data-tilt><h3>Fees counted from the chain</h3><p>Earnings are measured from the pool's own fee counters, block by block, for the share of liquidity your band holds. They are not a projected APR.</p></div></div>
+  <div data-rv style="--i:2"><div class="glass fact" data-tilt><h3>Your wallet keeps the position</h3><p>In live mode a position is a standard Uniswap V3 position held by your own wallet. Loxley has no contract that could hold your funds, and you sign every move.</p></div></div>
+</section>
+<section class="wrap risk" data-rv>
   <h2>What a band does not protect you from</h2>
   <p>Providing liquidity is market making. It can lose to simply holding the two tokens when the price trends one way, and automation does not change that. Try a band on past prices before you trust it with money. <a href="#/docs">Read the risks</a></p>
 </section>`;
@@ -421,7 +446,7 @@ V.pool = (id, qs) => {
       <label class="field">Your own width, %<input name="w" inputmode="decimal" value="${F.w}" aria-describedby="wHelp"></label>
       <p class="help" id="wHelp">${sig(a)} to ${sig(b)} ${esc(p.quoteSym)}. Narrow earns more per dollar and leaves the range sooner.</p>
       ${bandViz(a, b, p.P)}
-      <label class="field">Wait before moving<select name="delay">${[0, 5, 15, 60, 240, 1440].map(m => `<option value="${m}" ${F.delay === m ? 'selected' : ''}>${dur(m)}</option>`).join('')}</select></label>
+      ${Live.on() ? Live.form(p, F) : `      <label class="field">Wait before moving<select name="delay">${[0, 5, 15, 60, 240, 1440].map(m => `<option value="${m}" ${F.delay === m ? 'selected' : ''}>${dur(m)}</option>`).join('')}</select></label>
       <label class="check"><input type="checkbox" name="auto" ${F.auto ? 'checked' : ''}> Let the keeper move the band</label>
       <label class="check"><input type="checkbox" name="compound" ${F.compound ? 'checked' : ''}> Add earned fees back at each move</label>
       <label class="field">Stop price, optional<input name="stop" inputmode="decimal" value="${esc(F.stop)}" placeholder="no stop"></label>
@@ -431,6 +456,7 @@ V.pool = (id, qs) => {
       ${DB.tank < cost * 3 ? `<p class="warn">The gas tank holds ${sig(DB.tank)} ETH, less than three keeper moves (${sig(cost * 3)} ETH). <a href="#/dashboard">Top up the tank</a> or the keeper cannot look after this position.</p>` : ''}
       <button class="btn dark wide" ${amtErr || stopErr ? 'aria-disabled="true"' : ''}>Open paper position</button>
       <p class="fine">Nothing is signed and no funds move. One keeper move costs about ${usd(cost * (S.ethUsd || 0))} at today's gas price.</p>
+`}
     </form>
   </div></section>`;
 };
@@ -454,6 +480,7 @@ function posCard(pos) {
   </article>`;
 }
 V.dashboard = () => {
+  if (Live.on()) return Live.dashboard();
   const cost = moveCostEth(), tot = DB.positions.reduce((s, pos) => { const p = poolOf(pos); return p && quoteUsd(p) ? s + (posWorth(pos, p.P) + posFees(pos, p.P)) * quoteUsd(p) : s; }, 0);
   return `<section class="wrap page">
   <div class="pagehead"><div><h1>Dashboard</h1><p>Paper positions kept in this browser. The keeper runs while this tab is open; fees for the time it was closed are counted when the band held the price at both ends.</p></div>
@@ -488,11 +515,13 @@ V.docs = () => `<section class="wrap page docs">
     <p>Fee earnings are computed from the pool's fee-growth counters on the chain, for the liquidity your band holds, only while the price is inside the band. Your own liquidity is counted as added to the pool's, so a large deposit in a thin pool earns a smaller share per dollar.</p>
     <p>Each keeper move is charged to your gas tank at the chain's current gas price for ${CFG.moveGas.toLocaleString('en-US')} gas. When the tank is empty the keeper pauses. Nothing is lost or sold; the band stops moving until you top up.</p>
     <p>This version charges no protocol fee.</p>
-    <h2 id="d-paper">What is live and what is paper</h2>
-    <table class="tbl plain"><tbody><tr><th>Read from Robinhood Chain</th><td>Pool prices, depth, fee tiers, fee growth, gas price, block number, your wallet's ETH balance</td></tr><tr><th>From a price-history service</th><td>Past candles for the chart and the simulator. When it has none for a pool the page says so and uses a synthetic path.</td></tr><tr><th>Simulated in your browser</th><td>Deposits, positions, the keeper, the gas tank and all balances. They are saved in this browser only.</td></tr><tr><th>Not built yet</th><td>The vault and keeper contracts that would hold real deposits. Until they are deployed and reviewed, Loxley sends no transaction and holds no funds.</td></tr></tbody></table>
+    <h2 id="d-paper">Paper mode and live mode</h2>
+    <p>The switch in the header chooses the mode. Both read the same pools, prices, depth and fee counters from Robinhood Chain.</p>
+    <table class="tbl plain"><tbody><tr><th>Paper mode</th><td>Deposits, positions, the keeper and the gas tank are simulated in this browser with paper funds. The keeper moves bands on its own while the tab is open. Nothing is signed.</td></tr><tr><th>Live mode</th><td>Positions are real Uniswap V3 positions held by your wallet, opened through Uniswap's position manager. Loxley has no contract of its own and never holds your funds. You sign every transaction and pay its gas.</td></tr><tr><th>Moves in live mode</th><td>There is no keeper contract yet, so a move is not automatic. This page watches each band while it is open, tells you when the price has left it, and prepares the move: withdraw the old band, then deposit what it held into a new band against the price. You sign each step.</td></tr><tr><th>What live mode needs</th><td>Both tokens of the pool in your wallet, in the amounts the band asks for, and ETH for gas. Loxley does not swap. A stop price and automatic compounding are paper only for now.</td></tr><tr><th>Checked before any transaction</th><td>The position manager must report the expected WETH, and each pool must come from the same factory as the position manager. A pool that fails the check stays paper only.</td></tr><tr><th>Price history</th><td>Past candles for the chart and the simulator come from a price-history service. When it has none for a pool the page says so and uses a synthetic path.</td></tr></tbody></table>
+    <p>Live mode has not been tested with real funds. Start with a small amount and check the first position on the explorer.</p>
     <h2 id="d-risk">Risks</h2>
     <p>Concentrated liquidity is a trade and it can lose to holding the two tokens. In a one-way move a band ends up entirely in the token that fell. Thin pools can be pushed to a price by one trader. Tokenized stocks trade around the clock here while their home market is closed. Smart contracts can have bugs.</p>
-    <p>Loxley is software, not an adviser. Paper results come from a model that assumes your trades do not move the price and that entering costs nothing; a real position would do slightly worse.</p>
+    <p>Loxley is software, not an adviser. Paper and simulator results come from a model that assumes your trades do not move the price and that entering costs nothing; a real position would do slightly worse.</p>
     <p class="fine">Independent project. Not affiliated with Robinhood Markets, Inc.</p>
   </article></section>`;
 
@@ -522,6 +551,7 @@ function route() {
   const keep = document.activeElement?.name && document.activeElement.form?.id === 'dep' ? [document.activeElement.name, document.activeElement.selectionStart] : null;
   $('view').innerHTML = V[view](arg, qs);
   document.body.dataset.view = view;
+  if (typeof FX !== 'undefined') FX.mount(view);
   document.querySelectorAll('[data-nav]').forEach(a => a.classList.toggle('on', a.dataset.nav === (view === 'pool' ? 'pools' : view)));
   if (view === 'pool' && S.pools.get(lc(arg))?.candles) { drawCharts(S.pools.get(lc(arg))); if (keep) { const el = $('dep')?.elements[keep[0]]; if (el) { el.focus(); try { el.setSelectionRange(keep[1], keep[1]); } catch { } } } }
 }
@@ -563,13 +593,17 @@ const ACT = {
   csv() { const rows = [['time', 'pool', 'event', 'detail'], ...DB.log.map(l => [new Date(l.t).toISOString(), l.pair || '', l.what, l.detail || ''])]; const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([rows.map(r => r.map(c => '"' + String(c).replace(/"/g, '""') + '"').join(',')).join('\n')], { type: 'text/csv' })); a.download = 'loxley-activity.csv'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); },
   async reset() { if (await ask({ title: 'Reset the paper account?', body: '<p>All paper positions, balances and activity in this browser are erased and the starting balances return. This cannot be undone.</p>', ok: 'Reset account', danger: true })) { const keep = { custom: DB.custom, rpc: DB.rpc }; DB = Object.assign(fresh(), keep); toast('Paper account reset'); } },
   retry() { location.reload(); },
+  connect() { return connect(); },
+  wrap() { return Live.wrap(); },
+  lmove(_, x) { return Live.move(x); }, lclaim(_, x) { return Live.claim(x); }, lclose(_, x) { return Live.close(x); },
+  async mode() { await Live.setMode(Live.on() ? 'paper' : 'live'); paintChrome(); },
   async rpc() { const m = $('modal'); m.hidden = false; m.innerHTML = `<form class="glass dialog"><h2>RPC endpoint</h2><label class="field">Robinhood Chain RPC URL<input name="u" value="${esc(rpcUrl())}" spellcheck="false"></label><p class="help">Saved in this browser. Leave empty for the public endpoint.</p><div class="acts end"><button type="button" class="btn light" data-x>Cancel</button><button class="btn dark">Save and reload</button></div></form>`; const f = m.firstChild; f.u.focus(); f.querySelector('[data-x]').onclick = () => { m.hidden = true; }; f.onsubmit = e => { e.preventDefault(); const u = f.u.value.trim(); if (u && !/^https:\/\//.test(u)) return toast('The URL must start with https://', true); DB.rpc = u === CFG.rpcDefault ? '' : u; save(); location.reload(); }; },
 };
 
 /* ---------- events ---------- */
 document.addEventListener('click', async e => {
   const b = e.target.closest('[data-act]');
-  if (b) { e.preventDefault(); if (b.getAttribute('aria-disabled') === 'true' && b.dataset.act !== 'move') return; const card = b.closest('[data-pos]'), pos = card && DB.positions.find(x => x.id === +card.dataset.pos); if (card && !pos) return; await ACT[b.dataset.act](pos); save(); if (document.body.dataset.view === 'dashboard') route(); return; }
+  if (b) { e.preventDefault(); if (b.getAttribute('aria-disabled') === 'true' && b.dataset.act !== 'move') return; const card = b.closest('[data-pos]'), pos = card && DB.positions.find(x => x.id === +card.dataset.pos); if (card && !pos) return; const lc0 = b.closest('[data-lpos]'), lpos = lc0 && Live.st.pos.find(x => x.id === lc0.dataset.lpos); if (lc0 && !lpos) return; if (S.busy) return; S.busy = true; try { await ACT[b.dataset.act](pos, lpos); } finally { S.busy = false; } save(); if (['dashboard', 'pool'].includes(document.body.dataset.view) || b.dataset.act === 'mode') route(); return; }
   const band = e.target.closest('[data-band]'); if (band) { S.form.w = +band.dataset.band; S.form.delay = +band.dataset.delay; return route(); }
   const j = e.target.closest('[data-jump]'); if (j) { e.preventDefault(); return $(j.dataset.jump)?.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' }); }
   const row = e.target.closest('tr[data-go]'); if (row && !e.target.closest('a,button')) location.hash = row.dataset.go;
@@ -592,6 +626,7 @@ document.addEventListener('submit', async e => {
   const f = e.target;
   if (f.id === 'dep') {
     e.preventDefault(); const p = S.pools.get(S.form.pool), F = S.form; F.touched = true; clearTimeout(deb);
+    if (Live.on()) { if (f.querySelector('button.dark.wide')?.getAttribute('aria-disabled') === 'true') return route(); if (S.busy) return; S.busy = true; try { await Live.open(p, F); } finally { S.busy = false; } return; }
     const V0 = +F.amount, { a } = edges(p.P, F.w);
     if (!(V0 > 0) || V0 > (DB.bal[p.quoteSym] || 0) || (F.stop !== '' && !(+F.stop > 0 && +F.stop < a))) { route(); return toast('Check the amount and the stop price, then try again.', true); }
     openPos(p, V0, { w: F.w, delay: F.delay, auto: F.auto, compound: F.compound, stop: F.stop === '' ? null : +F.stop });

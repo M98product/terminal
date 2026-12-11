@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+<defs>
+<linearGradient id="lg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#453a52"/><stop offset="1" stop-color="#1b1820"/></linearGradient>
+<linearGradient id="lb" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#e3d6ea"/></linearGradient>
+<linearGradient id="la" gradientUnits="userSpaceOnUse" x1="9" y1="32" x2="52" y2="32"><stop offset="0" stop-color="#7fc79b"/><stop offset="1" stop-color="#b9ecc9"/></linearGradient>
+</defs>
+<rect width="64" height="64" rx="17" fill="url(#lg)"/>
+<rect x=".75" y=".75" width="62.5" height="62.5" rx="16.25" fill="none" stroke="#fff" stroke-opacity=".14" stroke-width="1.5"/>
+<path d="M24 9.5C24 9.5 47 16 47 32S24 54.5 24 54.5C33.5 47.5 38.5 40.5 38.5 32S33.5 16.500 24 9.5Z" fill="url(#lb)"/>
+<path d="M24 9.5V54.5" stroke="#fff" stroke-opacity=".55" stroke-width="1.4" stroke-linecap="round"/>
+<path d="M12 32H48" stroke="url(#la)" stroke-width="3.2" stroke-linecap="round"/>
+<path d="M48 26.200L55.500 32L48 37.800Z" fill="#c4f0d2" stroke="#c4f0d2" stroke-width="1.6" stroke-linejoin="round"/>
+<path d="M12.500 32L8.500 28M12.500 32L8.500 36M17 32L13 28M17 32L13 36" stroke="#7fc79b" stroke-width="2.200" stroke-linecap="round"/>
+</svg>
