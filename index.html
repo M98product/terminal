@@ -41,16 +41,21 @@
 <main id="view" tabindex="-1"></main>
 
 <footer class="foot">
-  <div class="wrap footgrid">
-    <div>
-      <a class="brand small" href="#/"><img class="mark" src="assets/logo.svg" width="28" height="28" alt=""><span>loxley</span></a>
-      <p>Automated liquidity for Robinhood Chain (chain 4663). An independent project, not affiliated with Robinhood Markets, Inc.</p>
+  <img class="footstatue" src="assets/robin.webp" alt="" width="1151" height="1366" loading="lazy">
+  <div class="wrap">
+    <div class="footcta">
+      <h2>Put your liquidity where the price is.</h2>
+      <a class="btn dark" href="#/pools">Open the pools</a>
     </div>
-    <div class="footlinks">
-      <a href="#/pools">Pools</a><a href="#/dashboard">Dashboard</a><a href="#/docs">Docs</a>
-      <a href="https://github.com/M98product/terminal" target="_blank" rel="noopener noreferrer">GitHub</a>
+    <div class="footgrid">
+      <div class="footabout">
+        <a class="brand small" href="#/"><img class="mark" src="assets/logo.svg" width="30" height="30" alt=""><span>loxley</span></a>
+        <p>Automated liquidity for Robinhood Chain (chain 4663). An independent project, not affiliated with Robinhood Markets, Inc.</p>
+      </div>
+      <nav class="footcol" aria-label="Product"><h3>Product</h3><a href="#/pools">Pools</a><a href="#/dashboard">Dashboard</a><a href="#/docs">Docs</a></nav>
+      <nav class="footcol" aria-label="Project"><h3>Project</h3><a href="https://github.com/M98product/terminal" target="_blank" rel="noopener noreferrer">GitHub</a><a id="dexFoot" href="#" target="_blank" rel="noopener noreferrer" hidden>Dexscreener</a><button class="ca" id="caFoot" type="button" aria-disabled="true"><b>CA</b> <span>soon</span></button></nav>
     </div>
-    <p class="fine">Prices, pool depth and gas are read from the chain. In paper mode positions are simulated in your browser; in live mode they are Uniswap V3 positions held by your own wallet. Nothing here is financial advice.</p>
+    <p class="fine">Prices, pool depth and gas are read from the chain. Positions are Uniswap V3 positions held by your own wallet; in paper mode they are simulated in your browser. Nothing here is financial advice.</p>
   </div>
 </footer>
 

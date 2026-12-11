@@ -20,7 +20,7 @@ const txUrl = h => `${CFG.explorer}/tx/${h}`;
 
 const Live = {
   st: { ok: null, why: '', pos: [], bal: {}, eth: null, loaded: false, other: 0, router: 0 },
-  on: () => DB.mode === 'live',
+  on: () => DB.mode === 'live' && S.live === true && Live.st.ok !== false,
 
   /* ---- checks and reads ---- */
   async verify() {
@@ -218,7 +218,8 @@ const Live = {
     if (v) await Live.run('Wrapping ETH', [{ label: `Wrap ${sig(v)} ETH`, tx: async () => ({ to: CFG.weth, data: NP.deposit, value: '0x' + big(v * 1e18).toString(16) }) }]);
   },
   async setMode(to) {
-    if (to === 'paper') { DB.mode = 'paper'; save(); return true; }
+    if (to === 'paper') { DB.mode = 'paper'; save(); toast('Paper mode: practice with simulated funds.'); return true; }
+    if (DB.mode === 'live') return toast(Live.st.why || 'Live mode needs Robinhood Chain to answer.', true), false;
     if (!S.live) return toast('Live mode needs Robinhood Chain to answer. Try again in a moment.', true), false;
     if (!S.account) { await connect(); if (!S.account) return false; }
     if (!await Live.verify()) return toast(Live.st.why, true), false;

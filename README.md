@@ -7,19 +7,19 @@ It is a fully static site: no backend, no API key, no contract of its own. The h
 | | |
 |---|---|
 | Both modes | Pool prices, depth, fee tiers, fee-growth counters, gas price and block number are read from the chain over JSON-RPC (public endpoint, with a backup) |
-| **Paper mode** (default) | Deposits, positions, the keeper and the gas tank are simulated in the browser (`localStorage`). The keeper moves bands on its own while the tab is open |
-| **Live mode** | Real Uniswap V3 positions held by the user's wallet, opened through Uniswap's NonfungiblePositionManager. The user signs every transaction. Moves are prepared by the page and signed by the user: there is no keeper contract, so nothing is automatic |
+| **Paper mode** (practice) | Deposits, positions, the keeper and the gas tank are simulated in the browser (`localStorage`). The keeper moves bands on its own while the tab is open |
+| **Live mode** (default) | Real Uniswap V3 positions held by the user's wallet, opened through Uniswap's NonfungiblePositionManager. The user signs every transaction. Moves are prepared by the page and signed by the user: there is no keeper contract, so nothing is automatic |
 | From DexPaprika (optional) | Past candles for the chart and the simulator. Without them the page says so and uses a synthetic path |
 
 ## What is in it
 
-- **Home** — the statue, a live WETH/USDG band with a width slider, and a 3D view of how a band concentrates the same money.
+- **Home** — the archer statue, a live WETH/USDG band with a width slider, and a 3D view of how a band concentrates the same money.
 - **Pools** — price, depth, 24 h volume and fee income per pool, measured from the pool's own fee counters. Any Uniswap V3 pool that trades against USDG or WETH can be added by address.
 - **Pool page** — price chart with the band, three bands sized from the pool's daily volatility, a simulator over recent prices, and the deposit form (paper funds, or real funds in live mode).
 - **Dashboard** — paper: gas tank, positions, move / edit / add funds / claim / close, activity log with CSV export. Live: the wallet's positions read from the position manager, with move / claim / close.
 - **Docs** — bands, moves, the two modes, risks.
 - **Header** — the project token's contract address with one-click copy (set `CFG.token` in `app.js`: `ca`, `symbol`, `dex`; it reads “CA soon” while empty), the paper/live switch and the wallet. Pool and token addresses on each pool page copy the same way.
-- **Token logos** — company marks for stock tickers (logoapi.sh) and Dexscreener token images for the rest, loaded from those services; a lettered circle stays when none loads. `assets/pfp.png` is the logo as a square profile picture.
+- **Token logos** — WETH, USDG and cbBTC are bundled in `assets/tokens/` (from the Trust Wallet and SmolDapp open token-asset repositories); stock tickers and other tokens load from logoapi.sh, Dexscreener and two fallbacks; a lettered circle stays when none loads. `assets/pfp.png` is the logo as a square profile picture.
 
 ## How a move works
 

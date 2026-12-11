@@ -48,7 +48,7 @@ const short = a => a ? a.slice(0, 6) + '…' + a.slice(-4) : '';
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const W = (r, i) => BigInt('0x' + (r.slice(2 + 64 * i, 66 + 64 * i) || '0'));
 const sig = (n, d = 4) => { if (!isFinite(n)) return '—'; if (n === 0) return '0'; const a = Math.abs(n); const dp = a >= 1000 ? 0 : a >= 1 ? 2 : Math.min(14, Math.ceil(-Math.log10(a)) + d - 1); return n.toLocaleString('en-US', { maximumFractionDigits: dp, minimumFractionDigits: a >= 1 && a < 1000 ? 2 : 0 }); };
-const usd = n => n == null || !isFinite(n) ? '—' : (n < 0 ? '−' : '') + '$' + (Math.abs(n) >= 1e6 ? (Math.abs(n) / 1e6).toFixed(2) + 'M' : Math.abs(n) >= 1e4 ? Math.round(Math.abs(n)).toLocaleString('en-US') : Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
+const usd = n => n == null || !isFinite(n) ? '—' : (n < 0 ? '−' : '') + '$' + (Math.abs(n) >= 1e12 ? (Math.abs(n) / 1e12).toFixed(2) + 'T' : Math.abs(n) >= 1e9 ? (Math.abs(n) / 1e9).toFixed(2) + 'B' : Math.abs(n) >= 1e6 ? (Math.abs(n) / 1e6).toFixed(2) + 'M' : Math.abs(n) >= 1e4 ? Math.round(Math.abs(n)).toLocaleString('en-US') : Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
 const pct = (n, d = 2) => n == null || !isFinite(n) ? '—' : (n > 0 ? '+' : n < 0 ? '−' : '') + Math.abs(n).toFixed(d) + '%';
 const sign = n => n > 0 ? 'pos' : n < 0 ? 'neg' : '';
 const ago = t => { const s = Math.max(0, (Date.now() - t) / 1000); return s < 90 ? 'just now' : s < 5400 ? Math.round(s / 60) + ' min ago' : s < 129600 ? Math.round(s / 3600) + ' h ago' : Math.round(s / 86400) + ' d ago'; };
@@ -57,22 +57,25 @@ function toast(msg, bad) { const d = document.createElement('div'); d.className 
 
 /* real token logos: listed-company marks for stock tickers, Dexscreener token images otherwise; the letter stays when none loads */
 const NOLOGO = new Set(), CRYPTO = new Set(['WETH', 'ETH', 'USDG', 'USDC', 'PONS', 'VIRTUAL', 'UP', 'AI', 'IF', 'MOO', 'BUN']);
+const LOCAL = { WETH: 'weth', ETH: 'weth', USDG: 'usdg', CBBTC: 'cbbtc' };
 function logoSrcs(sym, addr) {
-  const a = sym === 'WETH' ? CFG.weth : sym === 'USDG' ? CFG.usdg : addr;
-  const ds = isAddr(a) ? `https://dd.dexscreener.com/ds-data/tokens/robinhood/${lc(a)}.png?size=lg` : null, st = /^[A-Z]{1,5}$/.test(sym) && !CRYPTO.has(sym) ? `https://logoapi.sh/ticker/${sym}.svg?fallback=none` : null;
-  return [st, ds].filter(u => u && !NOLOGO.has(u));
+  const loc = LOCAL[sym.toUpperCase()]; if (loc) return [`assets/tokens/${loc}.png`];
+  const ds = isAddr(addr) ? `https://dd.dexscreener.com/ds-data/tokens/robinhood/${lc(addr)}.png?size=lg` : null, tk = /^[A-Z]{1,5}$/.test(sym) && !CRYPTO.has(sym);
+  return [tk && `https://logoapi.sh/ticker/${sym}.svg?fallback=none`, ds, tk && `https://financialmodelingprep.com/image-stock/${sym}.png`, tk && `https://assets.parqet.com/logos/symbol/${sym}?format=png`].filter(u => u && !NOLOGO.has(u));
 }
-const coin = (sym, addr) => { const u = logoSrcs(sym, addr); return `<i style="--c:${hue(sym)}">${esc(sym[0])}${u.length ? `<img data-lg class="${u[0].includes('logoapi') ? 'lg-s' : 'lg-d'}" src="${u[0]}" data-alt="${u.slice(1).join('|')}" alt="" loading="lazy" referrerpolicy="no-referrer">` : ''}</i>`; };
-document.addEventListener('error', e => { const im = e.target; if (im.tagName !== 'IMG' || im.dataset.lg == null) return; NOLOGO.add(im.getAttribute('src')); const rest = (im.dataset.alt || '').split('|').filter(Boolean); if (rest.length) { im.dataset.alt = rest.slice(1).join('|'); im.className = rest[0].includes('logoapi') ? 'lg-s' : 'lg-d'; im.src = rest[0]; } else im.remove(); }, true);
+const lgClass = u => /logoapi|financialmodelingprep|parqet/.test(u) ? 'lg-s' : 'lg-d';
+const coin = (sym, addr) => { const u = logoSrcs(sym, addr); return `<i style="--c:${hue(sym)}">${esc(sym[0])}${u.length ? `<img data-lg class="${lgClass(u[0])}" src="${u[0]}" data-alt="${u.slice(1).join('|')}" alt="" loading="lazy" referrerpolicy="no-referrer">` : ''}</i>`; };
+document.addEventListener('error', e => { const im = e.target; if (im.tagName !== 'IMG' || im.dataset.lg == null) return; NOLOGO.add(im.getAttribute('src')); const rest = (im.dataset.alt || '').split('|').filter(Boolean); if (rest.length) { im.dataset.alt = rest.slice(1).join('|'); im.className = lgClass(rest[0]); im.src = rest[0]; } else im.remove(); }, true);
+document.addEventListener('load', e => { const im = e.target; if (im.tagName === 'IMG' && im.dataset.lg != null && im.naturalWidth < 8 && !/\.svg/.test(im.src)) im.dispatchEvent(new Event('error')); }, true);
 const COPY = '<svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><rect x="5.500" y="5.500" width="8" height="8" rx="2" fill="none" stroke="currentColor" stroke-width="1.400"/><path d="M10.500 3.500v-.5a1.500 1.500 0 0 0-1.500-1.500H3.500A1.500 1.500 0 0 0 2 3v5.500A1.500 1.500 0 0 0 3.500 10h.5" fill="none" stroke="currentColor" stroke-width="1.400" stroke-linecap="round"/></svg>';
 const chip = (label, a) => `<button type="button" class="chip" data-copy="${esc(a)}" title="Copy ${esc(a)}">${esc(label)} <span>${short(a)}</span>${COPY}</button>`;
 async function copyText(t) { try { await navigator.clipboard.writeText(t); } catch { const a = document.createElement('textarea'); a.value = t; a.style.cssText = 'position:fixed;opacity:0'; document.body.append(a); a.select(); try { document.execCommand('copy'); } finally { a.remove(); } } }
 
 /* ---------- saved state (this browser only) ---------- */
 const KEY = 'loxley.paper.v1';
-const fresh = () => ({ bal: { USDG: 10000, WETH: 3, ETH: 0.25 }, tank: 0, positions: [], closed: [], log: [], custom: [], rpc: '', seq: 1, mode: 'paper', liveMeta: {} });
+const fresh = () => ({ bal: { USDG: 10000, WETH: 3, ETH: 0.25 }, tank: 0, positions: [], closed: [], log: [], custom: [], rpc: '', seq: 1, mode: 'live', modeV: 2, liveMeta: {} });
 let DB = fresh();
-try { const j = JSON.parse(localStorage.getItem(KEY) || 'null'); if (j && j.bal) DB = Object.assign(fresh(), j); } catch { }
+try { const j = JSON.parse(localStorage.getItem(KEY) || 'null'); if (j && j.bal) { DB = Object.assign(fresh(), j); if (j.modeV !== 2) { DB.mode = 'live'; DB.modeV = 2; } } } catch { }   // live is the default; paper only when chosen
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify(DB)); } catch { } };
 const logEv = (posId, pair, what, detail) => { DB.log.unshift({ t: Date.now(), posId, pair, what, detail }); DB.log.length = Math.min(DB.log.length, 300); };
 
@@ -221,8 +224,8 @@ async function boot() {
     await refreshChain();
     await measureRates().catch(() => { });
   } catch { S.pools.clear(); loadSample(); }
-  if (DB.mode === 'live' && S.live && window.ethereum) { try { const acc = await ethereum.request({ method: 'eth_accounts' }); if (acc[0]) { S.account = acc[0]; await Live.verify(); await Live.refresh(); } } catch { } }
-  if (DB.mode === 'live' && !S.live) DB.mode = 'paper';
+  if (S.live) await Live.verify().catch(() => { });
+  if (Live.on() && window.ethereum) { try { const acc = await ethereum.request({ method: 'eth_accounts' }); if (acc[0]) { S.account = acc[0]; await Live.refresh(); } } catch { } }
   S.ready = true; tickAll(); paintChrome(); route();
   setInterval(poll, CFG.poll);
 }
@@ -357,9 +360,13 @@ function paintChrome() {
   else { ca.innerHTML = '<b>CA</b> <span>soon</span>'; ca.setAttribute('aria-disabled', 'true'); ca.title = 'The contract address will be listed here once the token exists.'; delete ca.dataset.copy; }
   const dx = $('dexLink'); dx.hidden = !tk.dex; if (tk.dex) dx.href = tk.dex;
   $('walletBtn').title = S.account ? 'Click to disconnect' : '';
-  const mb = $('modeBtn'); mb.textContent = Live.on() ? 'Live mode' : 'Paper mode'; mb.className = 'pill mode ' + (Live.on() ? 'livemode' : 'paper'); mb.title = Live.on() ? 'Real funds from your wallet. Click to go back to paper mode.' : 'Positions are simulated in this browser. Click to use real funds.';
+  const mb = $('modeBtn'); mb.textContent = Live.on() ? 'Live' : 'Paper mode'; mb.className = 'pill mode ' + (Live.on() ? 'livemode' : 'paper'); mb.title = Live.on() ? 'Real funds from your wallet. Click to go back to paper mode.' : 'Positions are simulated in this browser. Click to use real funds.';
   const n = $('notice');
-  if (S.live === false) { n.hidden = false; n.innerHTML = 'Robinhood Chain did not answer, so these are sample numbers, not live ones. <button class="link" data-act="retry">Try again</button> <button class="link" data-act="rpc">Use another RPC</button>'; } else n.hidden = true;
+  if (S.live === false) { n.hidden = false; n.innerHTML = 'Robinhood Chain did not answer, so these are sample numbers and only paper mode works. <button class="link" data-act="retry">Try again</button> <button class="link" data-act="rpc">Use another RPC</button>'; }
+  else if (DB.mode === 'live' && Live.st.ok === false) { n.hidden = false; n.textContent = 'Live mode is off for now: ' + Live.st.why + ' Paper mode is shown instead.'; }
+  else n.hidden = true;
+  const cf = $('caFoot'); if (cf) { cf.innerHTML = ca.innerHTML; cf.title = ca.title; if (ca.dataset.copy) { cf.dataset.copy = ca.dataset.copy; cf.removeAttribute('aria-disabled'); } else cf.setAttribute('aria-disabled', 'true'); }
+  const df = $('dexFoot'); if (df) { df.hidden = !tk.dex; if (tk.dex) df.href = tk.dex; }
 }
 const pairHtml = p => `<span class="pair"><span class="coins">${coin(p.baseSym, p.sample ? null : (p.quoteIs1 ? p.t0 : p.t1).a)}${coin(p.quoteSym, p.sample ? null : (p.quoteIs1 ? p.t1 : p.t0).a)}</span><span><b>${esc(p.baseSym)} / ${esc(p.quoteSym)}</b><small>${esc(p.venue)} · ${(p.fee * 100).toFixed(2).replace(/0$/, '')}% fee</small></span></span>`;
 const hue = s => { let h = 0; for (const ch of s) h = (h * 31 + ch.charCodeAt(0)) % 360; return `hsl(${h} 32% 62%)`; };
@@ -374,13 +381,13 @@ V.home = () => {
   const p = S.pools.get(CFG.pools[0][0]) || [...S.pools.values()][0];
   return `
 <section class="hero">
-  <img class="statue" src="assets/robin.webp" alt="Marble statue of Robin Hood seated on a rock, bow in hand" width="1152" height="1366">
+  <div class="glow" aria-hidden="true"></div><img class="statue" src="assets/archer.webp" alt="Marble statue of Robin Hood drawing his longbow" width="1152" height="1366">
   <div class="wrap herogrid">
     <div class="herocopy">
       <h1>Liquidity that keeps its aim.</h1>
       <p class="lede">Loxley places your liquidity in a price band on Robinhood Chain. When the price leaves the band, the band is placed back against the price, without selling what you hold.</p>
       <div class="cta"><a class="btn dark" href="#/pools">Open the pools</a><a class="btn light" href="#/docs">How it works</a></div>
-      <p class="papernote">Start in paper mode with live prices and simulated funds. Switch to live mode to open real Uniswap V3 positions from your wallet.</p>
+      <p class="papernote">Real Uniswap V3 positions, held by your own wallet. You sign every transaction.</p>
     </div>
     <div class="glass herocard" id="heroCard">${p ? heroCard(p) : ''}</div>
   </div>
@@ -536,7 +543,7 @@ V.docs = () => `<section class="wrap page docs">
     <p>Each keeper move is charged to your gas tank at the chain's current gas price for ${CFG.moveGas.toLocaleString('en-US')} gas. When the tank is empty the keeper pauses. Nothing is lost or sold; the band stops moving until you top up.</p>
     <p>This version charges no protocol fee.</p>
     <h2 id="d-paper">Paper mode and live mode</h2>
-    <p>The switch in the header chooses the mode. Both read the same pools, prices, depth and fee counters from Robinhood Chain.</p>
+    <p>Loxley opens in live mode. The switch in the header changes to paper mode for practice. Both read the same pools, prices, depth and fee counters from Robinhood Chain.</p>
     <table class="tbl plain"><tbody><tr><th>Paper mode</th><td>Deposits, positions, the keeper and the gas tank are simulated in this browser with paper funds. The keeper moves bands on its own while the tab is open. Nothing is signed.</td></tr><tr><th>Live mode</th><td>Positions are real Uniswap V3 positions held by your wallet, opened through Uniswap's position manager. Loxley has no contract of its own and never holds your funds. You sign every transaction and pay its gas.</td></tr><tr><th>Moves in live mode</th><td>There is no keeper contract yet, so a move is not automatic. This page watches each band while it is open, tells you when the price has left it, and prepares the move: withdraw the old band, then deposit what it held into a new band against the price. You sign each step.</td></tr><tr><th>What live mode needs</th><td>Both tokens of the pool in the amounts the band asks for, and ETH for gas. When one is missing, Loxley offers to swap for it in the same pool through Uniswap's router, and to wrap ETH into WETH. A stop price and automatic compounding are paper only for now.</td></tr><tr><th>Checked before any transaction</th><td>The position manager must report the expected WETH, and each pool must come from the same factory as the position manager. A pool that fails the check stays paper only.</td></tr><tr><th>Price history</th><td>Past candles for the chart and the simulator come from a price-history service. When it has none for a pool the page says so and uses a synthetic path.</td></tr></tbody></table>
     <p>Live mode has not been tested with real funds. Start with a small amount and check the first position on the explorer.</p>
     <h2 id="d-risk">Risks</h2>
@@ -624,7 +631,7 @@ const ACT = {
 /* ---------- events ---------- */
 document.addEventListener('click', async e => {
   const cp = e.target.closest('[data-copy]'); if (cp) { e.preventDefault(); await copyText(cp.dataset.copy); cp.classList.add('copied'); toast('Copied ' + cp.dataset.copy); setTimeout(() => cp.classList.remove('copied'), 1400); return; }
-  if (e.target.closest('#caBtn')) return toast('The contract address is not listed yet.');
+  if (e.target.closest('.ca[aria-disabled=true]')) return toast('The contract address is not listed yet.');
   const b = e.target.closest('[data-act]');
   if (b) { e.preventDefault(); if (b.getAttribute('aria-disabled') === 'true' && b.dataset.act !== 'move') return; const card = b.closest('[data-pos]'), pos = card && DB.positions.find(x => x.id === +card.dataset.pos); if (card && !pos) return; const lc0 = b.closest('[data-lpos]'), lpos = lc0 && Live.st.pos.find(x => x.id === lc0.dataset.lpos); if (lc0 && !lpos) return; if (S.busy) return; S.busy = true; try { await ACT[b.dataset.act](pos, lpos); } finally { S.busy = false; } save(); if (['dashboard', 'pool'].includes(document.body.dataset.view) || b.dataset.act === 'mode') route(); return; }
   const band = e.target.closest('[data-band]'); if (band) { S.form.w = +band.dataset.band; S.form.delay = +band.dataset.delay; return route(); }
