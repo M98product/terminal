@@ -18,13 +18,16 @@ It is a fully static site: no backend, no API key, no contract of its own. The h
 - **Pool page** — price chart with the band, three bands sized from the pool's daily volatility, a simulator over recent prices, and the deposit form (paper funds, or real funds in live mode).
 - **Dashboard** — paper: gas tank, positions, move / edit / add funds / claim / close, activity log with CSV export. Live: the wallet's positions read from the position manager, with move / claim / close.
 - **Docs** — bands, moves, the two modes, risks.
+- **Header** — the project token's contract address with one-click copy (set `CFG.token` in `app.js`: `ca`, `symbol`, `dex`; it reads “CA soon” while empty), the paper/live switch and the wallet. Pool and token addresses on each pool page copy the same way.
+- **Token logos** — company marks for stock tickers (logoapi.sh) and Dexscreener token images for the rest, loaded from those services; a lettered circle stays when none loads. `assets/pfp.png` is the logo as a square profile picture.
 
 ## How a move works
 
 - A band of width `w` is centred on the price: `P / (1 + w/200)` to `P × (1 + w/200)`, snapped to the pool's tick grid in live mode.
 - When the price leaves the band, what the position holds is placed against the current price (all quote token: band just under the price; all base token: band just above). No swap.
 - Paper mode: the keeper does this after the chosen delay and charges the paper gas tank. Fees come from the pool's `feeGrowthGlobal` deltas.
-- Live mode: `multicall(decreaseLiquidity, collect)` on the old position, an exact-amount `approve`, then `mint` of the new band, each signed by the user, with 1% price tolerance and a 20-minute deadline.
+- Live mode, opening: when one token is missing, an `exactInputSingle` swap in the same pool through Uniswap's router covers it (router kind detected from its bytecode, its factory checked), or ETH is wrapped. Adding funds uses `increaseLiquidity`.
+- Live mode, moving: `multicall(decreaseLiquidity, collect)` on the old position, an exact-amount `approve`, then `mint` of the new band, each signed by the user, with 1% price tolerance and a 20-minute deadline.
 
 ## Live-mode safety checks
 
@@ -47,7 +50,8 @@ Top of `app.js` (`CFG`): the position manager (`npm`), default RPC `https://rpc.
 - **Live mode has not been tested with real funds or against the real chain.** Its transactions were checked against a mocked chain with an independent ABI decoder. Start with a tiny amount and check the first position on the explorer.
 - The position manager address and the starter pool addresses were collected from public listings. The on-chain checks above guard against a mismatch, not against a wrong listing.
 - Live moves are not automatic. A real keeper needs a vault contract and a keeper service, deployed and reviewed. Neither exists.
-- Live mode needs both tokens in the wallet; Loxley does not swap. Stop price, compounding and add-funds are paper only.
+- Stop price and automatic compounding are paper only.
+- Token logos depend on two outside services and were not reachable from the build environment; check them in a browser.
 - The simulator applies the last day's fee rate to the whole period and assumes entering costs nothing.
 
 ## Credits

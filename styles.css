@@ -15,7 +15,7 @@ body{margin:0;font:15px/1.6 var(--sans);color:var(--ink);background:var(--mist);
 a{color:inherit}
 h1,h2,h3{font-family:var(--serif);font-weight:600;letter-spacing:-.022em;line-height:1.08;margin:0}
 p{margin:0}
-main{flex:1;outline:0}
+main{flex:1;outline:0;overflow-x:clip}
 small{font-size:12px;color:var(--dim);font-weight:400}
 [hidden]{display:none!important}
 :focus-visible{outline:2px solid var(--plum);outline-offset:2px;border-radius:8px}
@@ -237,3 +237,24 @@ button.pill{cursor:pointer;font-family:inherit}
 @keyframes statue{from{opacity:0;transform:translate3d(40px,24px,0) scale(1.05)}to{opacity:.82;transform:none}}
 @keyframes card{from{opacity:0;transform:perspective(1100px) rotateY(-16deg) rotateX(8deg) translate3d(30px,40px,0)}to{opacity:1;transform:none}}
 @media (max-width:980px){.depth{grid-template-columns:1fr}.scene{height:340px;overflow:hidden}.floor{transform:translateY(60px) scale(.72) rotateX(58deg) rotateZ(-32deg)}}
+
+/* logos, contract address, copy chips, wallet avatar */
+.coins i{position:relative;overflow:hidden}
+.coins img{position:absolute;inset:0;width:100%;height:100%;background:#fff}
+.coins img.lg-d{object-fit:cover}.coins img.lg-s{object-fit:contain;padding:5px}
+.ca,.chip{display:inline-flex;align-items:center;gap:7px;font:500 12.5px/1 var(--sans);color:#4c4455;background:#fffc;border:1px solid var(--line);border-radius:999px;padding:8px 12px;cursor:pointer;white-space:nowrap;transition:background .12s,border-color .12s}
+.ca b{font-weight:600;color:var(--ink)}.ca:hover,.chip:hover{background:#fff;border-color:#cfbfd6}
+.ca[aria-disabled=true]{cursor:default;opacity:.75}
+.ca.copied,.chip.copied{border-color:var(--green);background:var(--green-soft);color:var(--green)}
+.dex{font-size:12.5px;font-weight:500;color:#4c4455;text-decoration:none}.dex:hover{text-decoration:underline}
+.chips{display:flex;gap:6px;flex-wrap:wrap;margin-top:12px}.chip{padding:6px 10px;font-size:12px}.chip span{color:var(--dim)}
+.av{display:inline-block;width:18px;height:18px;border-radius:50%;box-shadow:0 0 0 1.5px #fff}
+@media (max-width:1180px){.chain,.dex{display:none}}
+@media (max-width:900px){
+  .links{position:absolute;top:70px;left:16px;right:16px;margin:0;flex-direction:column;background:#fff;border-radius:18px;padding:10px;box-shadow:var(--shadow);display:none;z-index:30}.links.open{display:flex}
+  .menu{display:grid;gap:5px;background:#fff;border:1px solid var(--line);border-radius:12px;width:42px;height:42px;place-content:center;cursor:pointer}.menu span{display:block;width:18px;height:2px;background:var(--ink);border-radius:2px}
+}
+@media (max-width:560px){
+  .nav{flex-wrap:wrap;height:auto;padding:12px 0 4px;row-gap:10px}.right{display:contents}
+  .brand{order:1}#walletBtn{order:2;margin-left:auto}.menu{order:3}.ca{order:4;padding:7px 10px;font-size:11.5px}.pill.mode{order:5}
+}

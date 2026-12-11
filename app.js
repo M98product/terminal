@@ -7,6 +7,8 @@ const CFG = {
   chainId: 4663, chainHex: '0x1237', chainName: 'Robinhood Chain',
   rpcDefault: 'https://rpc.mainnet.chain.robinhood.com',
   rpcBackup: ['https://robinhood-rpc.publicnode.com'],
+  router: '0xcaf681a66d020601342297493863e78c959e5cb2',        // Uniswap V3 swap router (its kind and factory are checked on-chain before a swap is offered)
+  token: { ca: '', symbol: '', dex: '' },                     // the project's own token: contract address, ticker, Dexscreener link. Empty until it exists.
   npm: '0x73991a25c818bf1f1128deaab1492d45638de0d3',           // Uniswap V3 NonfungiblePositionManager (checked on-chain before live mode is offered)
   explorer: 'https://robinhoodchain.blockscout.com',
   weth: '0x0bd7d308f8e1639fab988df18a8011f41eacad73',
@@ -52,6 +54,19 @@ const sign = n => n > 0 ? 'pos' : n < 0 ? 'neg' : '';
 const ago = t => { const s = Math.max(0, (Date.now() - t) / 1000); return s < 90 ? 'just now' : s < 5400 ? Math.round(s / 60) + ' min ago' : s < 129600 ? Math.round(s / 3600) + ' h ago' : Math.round(s / 86400) + ' d ago'; };
 const dur = m => m <= 0 ? 'no delay' : m < 60 ? m + ' min' : m < 1440 ? +(m / 60).toFixed(1) + ' h' : +(m / 1440).toFixed(1) + ' d';
 function toast(msg, bad) { const d = document.createElement('div'); d.className = 'toast' + (bad ? ' bad' : ''); d.textContent = msg; $('toasts').append(d); setTimeout(() => d.remove(), 5200); }
+
+/* real token logos: listed-company marks for stock tickers, Dexscreener token images otherwise; the letter stays when none loads */
+const NOLOGO = new Set(), CRYPTO = new Set(['WETH', 'ETH', 'USDG', 'USDC', 'PONS', 'VIRTUAL', 'UP', 'AI', 'IF', 'MOO', 'BUN']);
+function logoSrcs(sym, addr) {
+  const a = sym === 'WETH' ? CFG.weth : sym === 'USDG' ? CFG.usdg : addr;
+  const ds = isAddr(a) ? `https://dd.dexscreener.com/ds-data/tokens/robinhood/${lc(a)}.png?size=lg` : null, st = /^[A-Z]{1,5}$/.test(sym) && !CRYPTO.has(sym) ? `https://logoapi.sh/ticker/${sym}.svg?fallback=none` : null;
+  return [st, ds].filter(u => u && !NOLOGO.has(u));
+}
+const coin = (sym, addr) => { const u = logoSrcs(sym, addr); return `<i style="--c:${hue(sym)}">${esc(sym[0])}${u.length ? `<img data-lg class="${u[0].includes('logoapi') ? 'lg-s' : 'lg-d'}" src="${u[0]}" data-alt="${u.slice(1).join('|')}" alt="" loading="lazy" referrerpolicy="no-referrer">` : ''}</i>`; };
+document.addEventListener('error', e => { const im = e.target; if (im.tagName !== 'IMG' || im.dataset.lg == null) return; NOLOGO.add(im.getAttribute('src')); const rest = (im.dataset.alt || '').split('|').filter(Boolean); if (rest.length) { im.dataset.alt = rest.slice(1).join('|'); im.className = rest[0].includes('logoapi') ? 'lg-s' : 'lg-d'; im.src = rest[0]; } else im.remove(); }, true);
+const COPY = '<svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><rect x="5.500" y="5.500" width="8" height="8" rx="2" fill="none" stroke="currentColor" stroke-width="1.400"/><path d="M10.500 3.500v-.5a1.500 1.500 0 0 0-1.500-1.500H3.500A1.500 1.500 0 0 0 2 3v5.500A1.500 1.500 0 0 0 3.500 10h.5" fill="none" stroke="currentColor" stroke-width="1.400" stroke-linecap="round"/></svg>';
+const chip = (label, a) => `<button type="button" class="chip" data-copy="${esc(a)}" title="Copy ${esc(a)}">${esc(label)} <span>${short(a)}</span>${COPY}</button>`;
+async function copyText(t) { try { await navigator.clipboard.writeText(t); } catch { const a = document.createElement('textarea'); a.value = t; a.style.cssText = 'position:fixed;opacity:0'; document.body.append(a); a.select(); try { document.execCommand('copy'); } finally { a.remove(); } } }
 
 /* ---------- saved state (this browser only) ---------- */
 const KEY = 'loxley.paper.v1';
@@ -335,13 +350,18 @@ async function connect() {
 function paintChrome() {
   const c = $('chain'); c.className = 'chain ' + (S.live ? (S.stale ? 'warn' : 'ok') : S.live === false ? 'warn' : '');
   $('chainTxt').textContent = S.live ? (S.stale ? 'Chain not answering' : 'ETH ' + usd(S.ethUsd).replace(/\.\d+$/, '') + ' · block ' + S.block.toLocaleString('en-US')) : S.live === false ? 'Sample data' : 'Connecting';
-  $('walletBtn').textContent = S.account ? short(S.account) + (S.ethBal != null ? ' · ' + S.ethBal.toFixed(3) + ' ETH' : '') : 'Connect wallet';
+  const av = a => { const h = parseInt(a.slice(2, 8), 16); return `<i class="av" style="background:conic-gradient(from ${h % 360}deg,hsl(${h % 360} 55% 70%),hsl(${(h >> 8) % 360} 50% 62%),hsl(${(h >> 16) % 360} 60% 78%),hsl(${h % 360} 55% 70%))"></i>`; };
+  $('walletBtn').innerHTML = S.account ? av(S.account) + esc(short(S.account) + (S.ethBal != null ? ' · ' + S.ethBal.toFixed(3) + ' ETH' : '')) : 'Connect wallet';
+  const ca = $('caBtn'), tk = CFG.token;
+  if (isAddr(tk.ca)) { ca.innerHTML = `${tk.symbol ? '<b>$' + esc(tk.symbol) + '</b> ' : '<b>CA</b> '}<span>${short(tk.ca)}</span>${COPY}`; ca.dataset.copy = tk.ca; ca.title = 'Copy the contract address ' + tk.ca; ca.removeAttribute('aria-disabled'); }
+  else { ca.innerHTML = '<b>CA</b> <span>soon</span>'; ca.setAttribute('aria-disabled', 'true'); ca.title = 'The contract address will be listed here once the token exists.'; delete ca.dataset.copy; }
+  const dx = $('dexLink'); dx.hidden = !tk.dex; if (tk.dex) dx.href = tk.dex;
   $('walletBtn').title = S.account ? 'Click to disconnect' : '';
   const mb = $('modeBtn'); mb.textContent = Live.on() ? 'Live mode' : 'Paper mode'; mb.className = 'pill mode ' + (Live.on() ? 'livemode' : 'paper'); mb.title = Live.on() ? 'Real funds from your wallet. Click to go back to paper mode.' : 'Positions are simulated in this browser. Click to use real funds.';
   const n = $('notice');
   if (S.live === false) { n.hidden = false; n.innerHTML = 'Robinhood Chain did not answer, so these are sample numbers, not live ones. <button class="link" data-act="retry">Try again</button> <button class="link" data-act="rpc">Use another RPC</button>'; } else n.hidden = true;
 }
-const pairHtml = p => `<span class="pair"><span class="coins"><i style="--c:${hue(p.baseSym)}">${esc(p.baseSym[0])}</i><i style="--c:${hue(p.quoteSym)}">${esc(p.quoteSym[0])}</i></span><span><b>${esc(p.baseSym)} / ${esc(p.quoteSym)}</b><small>${esc(p.venue)} · ${(p.fee * 100).toFixed(2).replace(/0$/, '')}% fee</small></span></span>`;
+const pairHtml = p => `<span class="pair"><span class="coins">${coin(p.baseSym, p.sample ? null : (p.quoteIs1 ? p.t0 : p.t1).a)}${coin(p.quoteSym, p.sample ? null : (p.quoteIs1 ? p.t1 : p.t0).a)}</span><span><b>${esc(p.baseSym)} / ${esc(p.quoteSym)}</b><small>${esc(p.venue)} · ${(p.fee * 100).toFixed(2).replace(/0$/, '')}% fee</small></span></span>`;
 const hue = s => { let h = 0; for (const ch of s) h = (h * 31 + ch.charCodeAt(0)) % 360; return `hsl(${h} 32% 62%)`; };
 function bandViz(a, b, P, cls = '') {
   const lo = Math.min(a, P) / 1.0, hi = Math.max(b, P), span = (b - a) * 2.4, mid = (a + b) / 2, x0 = Math.min(mid - span / 2, lo - (b - a) * .15), x1 = Math.max(mid + span / 2, hi + (b - a) * .15), x = v => clamp((v - x0) / (x1 - x0) * 100, 1, 99);
@@ -423,7 +443,7 @@ V.pool = (id, qs) => {
   const stopErr = F.stop !== '' && !(+F.stop > 0 && +F.stop < a) ? `A stop sits under the band: below ${sig(a)}.` : '';
   return `<section class="wrap page">
   <a class="back" href="#/pools">All pools</a>
-  <div class="pagehead"><div>${pairHtml(p)}<div class="bigpx"><span data-live="px">${sig(p.P)}</span><small>${esc(p.quoteSym)} per ${esc(p.baseSym)}</small></div></div>
+  <div class="pagehead"><div>${pairHtml(p)}${p.sample ? '' : `<div class="chips">${chip('Pool', p.id)}${chip(p.baseSym, (p.quoteIs1 ? p.t0 : p.t1).a)}${chip(p.quoteSym, (p.quoteIs1 ? p.t1 : p.t0).a)}</div>`}<div class="bigpx"><span data-live="px">${sig(p.P)}</span><small>${esc(p.quoteSym)} per ${esc(p.baseSym)}</small></div></div>
     <dl class="stats"><div><dt>Depth</dt><dd>${usd(tvlUsd(p))}</dd></div><div><dt>Volume, 24 h</dt><dd>${volUsd(p) == null ? '—' : '≈ ' + usd(volUsd(p))}</dd></div><div><dt>Fee income, yearly rate</dt><dd>${feeApr(p) == null ? '—' : feeApr(p).toFixed(1) + '%'}</dd></div></dl></div>
   <div class="poolgrid">
     <div class="col">
@@ -517,7 +537,7 @@ V.docs = () => `<section class="wrap page docs">
     <p>This version charges no protocol fee.</p>
     <h2 id="d-paper">Paper mode and live mode</h2>
     <p>The switch in the header chooses the mode. Both read the same pools, prices, depth and fee counters from Robinhood Chain.</p>
-    <table class="tbl plain"><tbody><tr><th>Paper mode</th><td>Deposits, positions, the keeper and the gas tank are simulated in this browser with paper funds. The keeper moves bands on its own while the tab is open. Nothing is signed.</td></tr><tr><th>Live mode</th><td>Positions are real Uniswap V3 positions held by your wallet, opened through Uniswap's position manager. Loxley has no contract of its own and never holds your funds. You sign every transaction and pay its gas.</td></tr><tr><th>Moves in live mode</th><td>There is no keeper contract yet, so a move is not automatic. This page watches each band while it is open, tells you when the price has left it, and prepares the move: withdraw the old band, then deposit what it held into a new band against the price. You sign each step.</td></tr><tr><th>What live mode needs</th><td>Both tokens of the pool in your wallet, in the amounts the band asks for, and ETH for gas. Loxley does not swap. A stop price and automatic compounding are paper only for now.</td></tr><tr><th>Checked before any transaction</th><td>The position manager must report the expected WETH, and each pool must come from the same factory as the position manager. A pool that fails the check stays paper only.</td></tr><tr><th>Price history</th><td>Past candles for the chart and the simulator come from a price-history service. When it has none for a pool the page says so and uses a synthetic path.</td></tr></tbody></table>
+    <table class="tbl plain"><tbody><tr><th>Paper mode</th><td>Deposits, positions, the keeper and the gas tank are simulated in this browser with paper funds. The keeper moves bands on its own while the tab is open. Nothing is signed.</td></tr><tr><th>Live mode</th><td>Positions are real Uniswap V3 positions held by your wallet, opened through Uniswap's position manager. Loxley has no contract of its own and never holds your funds. You sign every transaction and pay its gas.</td></tr><tr><th>Moves in live mode</th><td>There is no keeper contract yet, so a move is not automatic. This page watches each band while it is open, tells you when the price has left it, and prepares the move: withdraw the old band, then deposit what it held into a new band against the price. You sign each step.</td></tr><tr><th>What live mode needs</th><td>Both tokens of the pool in the amounts the band asks for, and ETH for gas. When one is missing, Loxley offers to swap for it in the same pool through Uniswap's router, and to wrap ETH into WETH. A stop price and automatic compounding are paper only for now.</td></tr><tr><th>Checked before any transaction</th><td>The position manager must report the expected WETH, and each pool must come from the same factory as the position manager. A pool that fails the check stays paper only.</td></tr><tr><th>Price history</th><td>Past candles for the chart and the simulator come from a price-history service. When it has none for a pool the page says so and uses a synthetic path.</td></tr></tbody></table>
     <p>Live mode has not been tested with real funds. Start with a small amount and check the first position on the explorer.</p>
     <h2 id="d-risk">Risks</h2>
     <p>Concentrated liquidity is a trade and it can lose to holding the two tokens. In a one-way move a band ends up entirely in the token that fell. Thin pools can be pushed to a price by one trader. Tokenized stocks trade around the clock here while their home market is closed. Smart contracts can have bugs.</p>
@@ -595,6 +615,7 @@ const ACT = {
   retry() { location.reload(); },
   connect() { return connect(); },
   wrap() { return Live.wrap(); },
+  lswap() { return Live.getMissing(S.pools.get(S.form.pool), S.form); }, ladd(_, x) { return Live.add(x); },
   lmove(_, x) { return Live.move(x); }, lclaim(_, x) { return Live.claim(x); }, lclose(_, x) { return Live.close(x); },
   async mode() { await Live.setMode(Live.on() ? 'paper' : 'live'); paintChrome(); },
   async rpc() { const m = $('modal'); m.hidden = false; m.innerHTML = `<form class="glass dialog"><h2>RPC endpoint</h2><label class="field">Robinhood Chain RPC URL<input name="u" value="${esc(rpcUrl())}" spellcheck="false"></label><p class="help">Saved in this browser. Leave empty for the public endpoint.</p><div class="acts end"><button type="button" class="btn light" data-x>Cancel</button><button class="btn dark">Save and reload</button></div></form>`; const f = m.firstChild; f.u.focus(); f.querySelector('[data-x]').onclick = () => { m.hidden = true; }; f.onsubmit = e => { e.preventDefault(); const u = f.u.value.trim(); if (u && !/^https:\/\//.test(u)) return toast('The URL must start with https://', true); DB.rpc = u === CFG.rpcDefault ? '' : u; save(); location.reload(); }; },
@@ -602,6 +623,8 @@ const ACT = {
 
 /* ---------- events ---------- */
 document.addEventListener('click', async e => {
+  const cp = e.target.closest('[data-copy]'); if (cp) { e.preventDefault(); await copyText(cp.dataset.copy); cp.classList.add('copied'); toast('Copied ' + cp.dataset.copy); setTimeout(() => cp.classList.remove('copied'), 1400); return; }
+  if (e.target.closest('#caBtn')) return toast('The contract address is not listed yet.');
   const b = e.target.closest('[data-act]');
   if (b) { e.preventDefault(); if (b.getAttribute('aria-disabled') === 'true' && b.dataset.act !== 'move') return; const card = b.closest('[data-pos]'), pos = card && DB.positions.find(x => x.id === +card.dataset.pos); if (card && !pos) return; const lc0 = b.closest('[data-lpos]'), lpos = lc0 && Live.st.pos.find(x => x.id === lc0.dataset.lpos); if (lc0 && !lpos) return; if (S.busy) return; S.busy = true; try { await ACT[b.dataset.act](pos, lpos); } finally { S.busy = false; } save(); if (['dashboard', 'pool'].includes(document.body.dataset.view) || b.dataset.act === 'mode') route(); return; }
   const band = e.target.closest('[data-band]'); if (band) { S.form.w = +band.dataset.band; S.form.delay = +band.dataset.delay; return route(); }
