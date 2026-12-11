@@ -1,1166 +1,613 @@
 'use strict';
-/* M98 Terminal — Robinhood Chain (Pons v2). Everything is read on-chain over JSON-RPC: no API key, no backend. */
+/* Loxley — automated liquidity for Robinhood Chain.
+   Paper mode: prices, pool depth, fee growth and gas are read from the chain over JSON-RPC;
+   positions, the keeper and the gas tank are simulated in this browser. No transaction is ever sent. */
 
 const CFG = {
   chainId: 4663, chainHex: '0x1237', chainName: 'Robinhood Chain',
   rpcDefault: 'https://rpc.mainnet.chain.robinhood.com',
   explorer: 'https://robinhoodchain.blockscout.com',
-  factory: '0x7ed598bcef8bd9edd8c97a195c6d13f40801ec7e',      // Pons v2 launch factory
   weth: '0x0bd7d308f8e1639fab988df18a8011f41eacad73',
   usdg: '0x5fc5360d0400a0fd4f2af552add042d716f1d168',
-  wethUsdgPool: '0x52e65b17fb6e5ba00ed806f37afcd2daa50271ca',  // Uniswap v3, token0 = WETH, token1 = USDG
-  dexApi: 'https://api.dexpaprika.com/networks/robinhood',
-  issues: 'https://github.com/M98product/terminal/issues/new',
-  supply: 1e9,
+  ethUsdPool: '0x52e65b17fb6e5ba00ed806f37afcd2daa50271ca',     // Uniswap V3 WETH/USDG, used for the ETH price
+  dexApi: 'https://api.dexpaprika.com/networks/robinhood',     // optional: price history for charts and the simulator
+  moveGas: 420000,          // gas one keeper move is assumed to use
+  poll: 15000,
+  // Starter list: public Uniswap V3 pools on Robinhood Chain. A pool that does not answer is left out.
+  pools: [
+    ['0x52e65b17fb6e5ba00ed806f37afcd2daa50271ca', 'WETH / USDG'],
+    ['0x69bfaf19c9f377bb306a89aed9f6b07e2c1a8d9a', 'WETH / USDG'],
+    ['0xd30e44aae604b42a63f6f9a8109fd0408f35b9fb', 'cbBTC / WETH'],
+    ['0xd4eb21209c4d6093f80b5b84f5c45cc093ea14a3', 'NVDA / USDG'],
+    ['0x783c9bbb765047cfdd2b84b92b2ca9f11d34b7ed', 'AAPL / USDG'],
+    ['0xeb60bcd1d920ad6e102690ccfc6fb488899e1510', 'MSFT / USDG'],
+    ['0xf4acdaeeb7022862a763c9b1b885e11191c889e3', 'TSLA / USDG'],
+    ['0x34d0dc122cf9a8eb296fc5e0d3a233625d7d19b7', 'GOOGL / USDG'],
+    ['0xa43b424bc609495aed4bcd88d654934b510b0ad9', 'SPY / USDG'],
+    ['0xd60a5d14db690b7afad71f76b108071d7175597d', 'QQQ / USDG'],
+    ['0x7a6a053eccf1446a2633e05aa6d40d09381997ec', 'GLD / USDG'],
+    ['0xed50bdeea8adc232f159486192a4157281d722ff', 'PONS / WETH'],
+    ['0x7a11bc7f32aea2f81e83da399c70315d9662869c', 'VIRTUAL / WETH'],
+  ],
 };
-const ZERO = '0x0000000000000000000000000000000000000000';
 const SEL = {
-  buy: '0x59a87bc1', sell: '0xd04c6983', getReserves: '0x0902f1ac', realQuoteReserve: '0x4f1f58fd',
-  sellableTokens: '0x808bcddc', feeBps: '0x24a9d853', creatorTaxBps: '0xc1bb8901', snipe: '0xd7e1ef39',
-  getTokenInfo: '0xabb1dc44', getLaunchedToken: '0x3cf28b5a', token: '0xfc0c546a', name: '0x06fdde03', symbol: '0x95d89b41',
-  decimals: '0x313ce567', balanceOf: '0x70a08231', allowance: '0xdd62ed3e', approve: '0x095ea7b3', slot0: '0x3850c7bd',
-};
-const TOPIC = {
-  launch: '0x8d4aad4953d0ca700d468f3753aa14432d1b35b43ec6409f051fb6aa43a89607',
-  grad: '0x0a44ef75df69c534f43cd6c1aa3ef8983065fe5fe79ef9e79f6494e6f258c259',
-  buy: '0xec36bf571f136799e8dc0b0b8bea4b04d8bd3d43de838aab0d5fc21d4cbfc455',
-  sell: '0x8113d738abdcb6b38357e9d53a54a7157861a09031b453651f0fe7fe151f59df',
+  token0: '0x0dfe1681', token1: '0xd21220a7', fee: '0xddca3f43', liquidity: '0x1a686502', slot0: '0x3850c7bd',
+  fg0: '0xf3058399', fg1: '0x46141319', symbol: '0x95d89b41', decimals: '0x313ce567', balanceOf: '0x70a08231',
 };
 
-function mkPre(s) { return { buy: { slip: s, gasMode: 'auto', gas: '', maxGas: '', maxTax: '', maxSnipe: '' }, sell: { slip: s, gasMode: 'auto', gas: '', maxGas: '' } }; }
-const S = {
-  rpc: CFG.rpcDefault, presets: [mkPre(5), mkPre(10), mkPre(20)], preset: 0, logos: true, notif: true, strip: 'watch',
-  cols: { new: { q: '', amt: 0.01, pre: 0 }, hot: { q: '', amt: 0.01, pre: 0 }, grad: { q: '' } },
-  head: 0, headTs: 0, rate: 10, cursor: 0, lat: 0, gas: null, ethUsd: null, noBatch: false, busy: false, ready: false, tradeCount: 0,
-  launches: new Map(), byToken: new Map(), grads: [], pairs: new Map(),
-  filters: { new: {}, hot: {}, grad: {} }, favs: new Set(), wallets: [], wfeed: [], recent: [], notes: [], unread: 0,
-  account: null, ethBal: null, tk: null, pf: null, view: 'pulse', markets: null, marketsAt: 0, mkSym: new Map(),
-};
-
-/* ---------- icons ---------- */
-const P = (d, fill) => `<svg viewBox="0 0 24 24" fill="${fill ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="${fill ? 0 : 1.8}" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
-const ICON = {
-  search: P('<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>'),
-  star: P('<path d="M12 3.5l2.6 5.4 5.9.8-4.3 4.2 1 5.9L12 17l-5.2 2.8 1-5.9L3.5 9.7l5.9-.8z"/>'),
-  chart: P('<path d="M3 20h18M4 15l5-6 4 3 6-8"/>'),
-  history: P('<path d="M3.5 12a8.5 8.5 0 1 0 2.6-6.1L3.5 8.5M3.5 3.5v5h5M12 7.5V12l3 2"/>'),
-  wallet: P('<path d="M3 7.5A2.5 2.5 0 0 1 5.5 5H18v4M3 7.5V17a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-8a1 1 0 0 0-1-1H5.5A2.5 2.5 0 0 1 3 7.5zM16.5 14h.01"/>'),
-  chev: P('<path d="m6 9 6 6 6-6"/>'),
-  bolt: P('<path d="M13 2 4 14h7l-1 8 9-12h-7z"/>', 1),
-  filter: P('<path d="M4 5h16l-6 8v5l-4 2v-7z"/>'),
-  user: P('<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>'),
-  users: P('<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M16 4.6a3.5 3.5 0 0 1 0 6.8M18 14.2a6.5 6.5 0 0 1 3.5 5.8"/>'),
-  gear: P('<circle cx="12" cy="12" r="3.2"/><path d="M12 2.5v3M12 18.5v3M4.2 6l2.6 1.5M17.2 16.5l2.6 1.5M4.2 18l2.6-1.5M17.2 7.5 19.8 6"/>'),
-  bell: P('<path d="M6 16v-5a6 6 0 1 1 12 0v5l2 2.5H4zM10 21h4"/>'),
-  bug: P('<path d="M8.5 8a3.5 3.5 0 0 1 7 0M7 9.5h10v5.5a5 5 0 0 1-10 0zM3 13.5h4M17 13.5h4M4.5 7.5 7 10M19.5 7.5 17 10M5 20l2.5-2.5M19 20l-2.5-2.5M12 10v10"/>'),
-  logout: P('<path d="M10 4H5v16h5M14 8l4 4-4 4M18 12H9"/>'),
-  copy: P('<path d="M9 9h11v11H9zM5 15V4h11"/>'),
-  globe: P('<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3.2 3 14.8 0 18M12 3c-3 3.2-3 14.8 0 18"/>'),
-  x: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z"/></svg>',
-  eth: '<svg viewBox="0 0 32 32"><circle cx="16" cy="16" r="16" fill="#627EEA"/><g fill="#FFF"><path fill-opacity=".602" d="M16.498 4v8.87l7.497 3.35z"/><path d="M16.498 4 9 16.22l7.498-3.35z"/><path fill-opacity=".602" d="M16.498 21.968v6.027L24 17.616z"/><path d="M16.498 27.995v-6.028L9 17.616z"/><path fill-opacity=".2" d="m16.498 20.573 7.497-4.353-7.497-3.348z"/><path fill-opacity=".602" d="m9 16.22 7.498 4.353v-7.701z"/></g></svg>',
-  sliders: P('<path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/>'),
-  pct: P('<path d="M19 5 5 19"/><circle cx="7" cy="7" r="2.5"/><circle cx="17" cy="17" r="2.5"/>'),
-  send: P('<path d="M21 3 3 10.5l6.5 2.5L12 20z"/>'),
-  swap: P('<path d="M7 4v16l-3-3M17 20V4l3 3"/>'),
-  gas: P('<path d="M4 21V5a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v16M3 21h12M14 9h3a2 2 0 0 1 2 2v6a1.5 1.5 0 0 0 3 0V8l-3-3M7 7h4v3H7z"/>'),
-  ext: P('<path d="M14 4h6v6M20 4l-9 9M18 14v6H4V6h6"/>'),
-};
-const ic = n => `<span class="i">${ICON[n]}</span>`;
-
-/* ---------- utils ---------- */
+/* ---------- small helpers ---------- */
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const lc = a => String(a || '').toLowerCase();
+const lc = s => String(s || '').toLowerCase();
+const isAddr = s => /^0x[0-9a-fA-F]{40}$/.test(s || '');
 const short = a => a ? a.slice(0, 6) + '…' + a.slice(-4) : '';
-const tiny = a => a ? a.slice(0, 3) + '…' + a.slice(-4) : '';
-const W = (d, i) => { const h = d.slice(2 + 64 * i, 66 + 64 * i); return h.length === 64 ? BigInt('0x' + h) : 0n; };
-const addrW = (d, i) => '0x' + d.slice(2 + 64 * i + 24, 66 + 64 * i);
-const topicAddr = t => '0x' + t.slice(26);
-const pad = v => BigInt(v).toString(16).padStart(64, '0');
-const padA = a => lc(a).replace('0x', '').padStart(64, '0');
-const hx = n => '0x' + Math.max(0, Math.floor(n)).toString(16);
-const isAddr = a => /^0x[0-9a-fA-F]{40}$/.test(a);
-const clean = (s, n = 40) => String(s || '').replace(/[\u0000-\u001f\u007f​-‏‪-‮]/g, '').trim().slice(0, n);
-const store = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { } };
-const load = (k, d) => { try { const v = JSON.parse(localStorage.getItem(k)); return v ?? d; } catch { return d; } };
-const num = v => parseFloat(String(v).replace(',', '.'));
-// .html only writes to the DOM when the content changed (keeps clicks alive across refreshes)
-Object.defineProperty(HTMLElement.prototype, 'html', { set(h) { if (this._h !== h) { this.innerHTML = h; this._h = h; } } });
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+const W = (r, i) => BigInt('0x' + (r.slice(2 + 64 * i, 66 + 64 * i) || '0'));
+const sig = (n, d = 4) => { if (!isFinite(n)) return '—'; if (n === 0) return '0'; const a = Math.abs(n); const dp = a >= 1000 ? 0 : a >= 1 ? 2 : Math.min(14, Math.ceil(-Math.log10(a)) + d - 1); return n.toLocaleString('en-US', { maximumFractionDigits: dp, minimumFractionDigits: a >= 1 && a < 1000 ? 2 : 0 }); };
+const usd = n => n == null || !isFinite(n) ? '—' : (n < 0 ? '−' : '') + '$' + (Math.abs(n) >= 1e6 ? (Math.abs(n) / 1e6).toFixed(2) + 'M' : Math.abs(n) >= 1e4 ? Math.round(Math.abs(n)).toLocaleString('en-US') : Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
+const pct = (n, d = 2) => n == null || !isFinite(n) ? '—' : (n > 0 ? '+' : n < 0 ? '−' : '') + Math.abs(n).toFixed(d) + '%';
+const sign = n => n > 0 ? 'pos' : n < 0 ? 'neg' : '';
+const ago = t => { const s = Math.max(0, (Date.now() - t) / 1000); return s < 90 ? 'just now' : s < 5400 ? Math.round(s / 60) + ' min ago' : s < 129600 ? Math.round(s / 3600) + ' h ago' : Math.round(s / 86400) + ' d ago'; };
+const dur = m => m <= 0 ? 'no delay' : m < 60 ? m + ' min' : m < 1440 ? +(m / 60).toFixed(1) + ' h' : +(m / 1440).toFixed(1) + ' d';
+function toast(msg, bad) { const d = document.createElement('div'); d.className = 'toast' + (bad ? ' bad' : ''); d.textContent = msg; $('toasts').append(d); setTimeout(() => d.remove(), 5200); }
 
-function strAt(h, off) {                       // h: hex without 0x, off: byte offset
-  const len = parseInt(h.substr(off * 2, 64), 16);
-  if (!Number.isFinite(len) || len > 4000) return '';
-  const hex = h.substr(off * 2 + 64, len * 2);
-  const b = new Uint8Array(hex.length / 2);
-  for (let i = 0; i < b.length; i++) b[i] = parseInt(hex.substr(i * 2, 2), 16);
-  return new TextDecoder().decode(b);
-}
-function decStr(r) {                           // ABI string or bytes32
-  if (!r || r.length < 66) return '';
-  try {
-    if (r.length === 66) { const b = []; for (let i = 2; i < 66; i += 2) { const c = parseInt(r.substr(i, 2), 16); if (c) b.push(c); } return new TextDecoder().decode(new Uint8Array(b)); }
-    return strAt(r.slice(2), Number(W(r, 0)));
-  } catch { return ''; }
-}
-function safeUrl(u) {
-  u = String(u || '').trim(); if (!u) return null;
-  if (u.startsWith('ipfs://')) u = 'https://ipfs.io/ipfs/' + u.slice(7);
-  try { const x = new URL(u); return x.protocol === 'https:' ? x.href : null; } catch { return null; }
-}
-function parseUnits(s, dec) {
-  s = String(s || '').trim().replace(',', '.');
-  if (!/^\d*\.?\d*$/.test(s) || s === '' || s === '.') return 0n;
-  const [a, b = ''] = s.split('.');
-  return BigInt((a || '0') + b.slice(0, dec).padEnd(dec, '0'));
-}
-const toNum = (v, dec) => Number(v) / 10 ** dec;
-function compact(v, d = 2) {
-  if (v == null || !Number.isFinite(v)) return '—';
-  const a = Math.abs(v);
-  if (a >= 1e9) return (v / 1e9).toFixed(d) + 'B';
-  if (a >= 1e6) return (v / 1e6).toFixed(d) + 'M';
-  if (a >= 1e3) return (v / 1e3).toFixed(d >= 2 ? 1 : d) + 'K';
-  if (a >= 1) return v.toFixed(d);
-  if (a === 0) return '0';
-  return v.toPrecision(3).replace(/\.?0+$/, '');
-}
-const fmtUsd = v => v == null || !Number.isFinite(v) ? '—' : (v < 0 ? '-$' : '$') + compact(Math.abs(v));
-const fmtPct = v => v == null || !Number.isFinite(v) ? '—' : `<span class="${v >= 0 ? 'up' : 'down'}">${v >= 0 ? '+' : ''}${v.toFixed(2)}%</span>`;
-function fmtAge(ts) {
-  if (!ts) return '—';
-  const d = Math.max(0, Date.now() / 1000 - ts);
-  if (d < 60) return Math.floor(d) + 's'; if (d < 3600) return Math.floor(d / 60) + 'm';
-  if (d < 86400) return Math.floor(d / 3600) + 'h'; return Math.floor(d / 86400) + 'd';
-}
-function toast(html, err) {
-  const t = document.createElement('div'); t.className = 'toast' + (err ? ' err' : ''); t.innerHTML = html;
-  $('toasts').appendChild(t); setTimeout(() => t.remove(), err ? 9000 : 6000);
-}
-function note(html, quiet) {                   // notification center entry (+ pop-up)
-  S.notes.unshift({ h: html, ts: Date.now() / 1000 }); S.notes.length = Math.min(S.notes.length, 50); S.unread++;
-  if (!quiet) toast(html); renderAcct();
-}
-const txLink = h => `<a href="${CFG.explorer}/tx/${esc(h)}" target="_blank" rel="noopener">View transaction</a>`;
-function copy(text) { navigator.clipboard.writeText(text).then(() => toast('Address copied'), () => toast(esc(text))); }
+/* ---------- saved state (this browser only) ---------- */
+const KEY = 'loxley.paper.v1';
+const fresh = () => ({ bal: { USDG: 10000, WETH: 3, ETH: 0.25 }, tank: 0, positions: [], closed: [], log: [], custom: [], rpc: '', seq: 1 });
+let DB = fresh();
+try { const j = JSON.parse(localStorage.getItem(KEY) || 'null'); if (j && j.bal) DB = Object.assign(fresh(), j); } catch { }
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify(DB)); } catch { } };
+const logEv = (posId, pair, what, detail) => { DB.log.unshift({ t: Date.now(), posId, pair, what, detail }); DB.log.length = Math.min(DB.log.length, 300); };
 
-/* ---------- RPC ---------- */
+const S = { live: null, ethUsd: null, gasWei: null, block: null, account: null, ethBal: null, pools: new Map(), ready: false, charts: [], heroW: 6 };
+
+/* ---------- chain ---------- */
 let rid = 0;
+const rpcUrl = () => DB.rpc || CFG.rpcDefault;
 async function post(body) {
-  const t0 = performance.now();
-  const r = await fetch(S.rpc, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
-  if (!r.ok) throw new Error('RPC HTTP ' + r.status);
-  const j = await r.json(); S.lat = Math.round(performance.now() - t0); return j;
+  const ctl = new AbortController(), tm = setTimeout(() => ctl.abort(), 9000);
+  try {
+    const r = await fetch(rpcUrl(), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal: ctl.signal });
+    if (!r.ok) throw new Error('RPC HTTP ' + r.status);
+    return await r.json();
+  } finally { clearTimeout(tm); }
 }
-async function rpc(method, params = []) {
-  const j = await post({ jsonrpc: '2.0', id: ++rid, method, params });
-  if (j.error) throw new Error(j.error.message || 'RPC error');
-  return j.result;
-}
-async function batch(calls) {                  // calls: [[method, params], …] → results (null on failure)
+async function batch(calls) {              // [[method, params], …] → results, null where a call failed
   const out = new Array(calls.length).fill(null);
   if (!calls.length) return out;
   if (S.noBatch) {
     let i = 0;
-    await Promise.all(Array.from({ length: 5 }, async () => { while (i < calls.length) { const k = i++; try { out[k] = await rpc(calls[k][0], calls[k][1]); } catch { } } }));
+    await Promise.all(Array.from({ length: 5 }, async () => { while (i < calls.length) { const k = i++; try { const j = await post({ jsonrpc: '2.0', id: ++rid, method: calls[k][0], params: calls[k][1] }); if (!j.error) out[k] = j.result; } catch { } } }));
     return out;
   }
-  for (let o = 0; o < calls.length; o += 50) {
-    const chunk = calls.slice(o, o + 50), base = rid + 1;
-    let j = null;
-    try { j = await post(chunk.map(c => ({ jsonrpc: '2.0', id: ++rid, method: c[0], params: c[1] }))); } catch { continue; }
+  for (let o = 0; o < calls.length; o += 60) {
+    const chunk = calls.slice(o, o + 60), base = rid + 1;
+    const j = await post(chunk.map(c => ({ jsonrpc: '2.0', id: ++rid, method: c[0], params: c[1] })));
     if (!Array.isArray(j)) { S.noBatch = true; return batch(calls); }
     for (const x of j) { const k = x.id - base; if (k >= 0 && k < chunk.length && !x.error) out[o + k] = x.result; }
   }
   return out;
 }
-const call = (to, data) => ['eth_call', [{ to, data }, 'latest']];
-
-/* ---------- model ---------- */
-function pairMeta(addr) {
-  const a = lc(addr);
-  if (a === ZERO || a === CFG.weth) return { sym: 'ETH', dec: 18, native: true };
-  if (a === CFG.usdg) return { sym: 'USDG', dec: 6, usd: 1 };
-  if (!S.pairs.has(a)) { S.pairs.set(a, { sym: '…', dec: 18, usd: null, pending: true }); loadPair(a); }
-  return S.pairs.get(a);
-}
-async function loadPair(a) {
-  const [s, d] = await batch([call(a, SEL.symbol), call(a, SEL.decimals)]);
-  const p = S.pairs.get(a);
-  if (s == null && (p.tries = (p.tries || 0) + 1) < 5) { setTimeout(() => loadPair(a), 3000 * p.tries); return; }   // rate-limited: try again
-  p.sym = clean(decStr(s), 10) || short(a); p.dec = d ? Number(W(d, 0)) : 18; p.pending = false;
-}
-const pairUsd = p => p.native ? S.ethUsd : p.usd;
-const tsOf = (bn, log) => log && log.blockTimestamp ? Number(log.blockTimestamp) : S.headTs - (S.head - bn) / S.rate;
-
-function addLaunch(log, old) {
-  const curve = lc(topicAddr(log.topics[2]));
-  if (S.launches.has(curve)) return S.launches.get(curve);
-  const bn = Number(log.blockNumber);
-  const L = {
-    token: lc(topicAddr(log.topics[1])), curve, deployer: lc(topicAddr(log.topics[3])),
-    pair: lc(addrW(log.data, 0)), threshold: W(log.data, 2), block: bn, ts: old ? null : tsOf(bn, log), old: !!old,
-    name: '', symbol: '', meta: false, trades: [], n: 0, nb: 0, ns: 0, traders: new Set(), volRaw: 0n, lastTrade: 0, dirty: true,
-  };
-  S.launches.set(curve, L); S.byToken.set(L.token, L); return L;
-}
-function addGrad(log) {
-  const token = lc(topicAddr(log.topics[1]));
-  if (S.grads.some(g => g.token === token)) return;
-  const bn = Number(log.blockNumber), L = S.byToken.get(token);
-  if (L) L.graduated = true;
-  S.grads.push({ token, block: bn, ts: tsOf(bn, log), name: '', symbol: '', meta: false });
-  S.grads.sort((a, b) => b.block - a.block); S.grads.length = Math.min(S.grads.length, 80);
-}
-function parseTrade(log) {
-  const buy = log.topics[0] === TOPIC.buy, bn = Number(log.blockNumber);
-  return { buy, q: buy ? W(log.data, 0) : W(log.data, 1), t: buy ? W(log.data, 1) : W(log.data, 0), trader: lc(topicAddr(log.topics[1])), bn, ts: tsOf(bn, log), tx: log.transactionHash, k: log.transactionHash + ':' + log.logIndex };
-}
-function count(L, tr) { L.n++; tr.buy ? L.nb++ : L.ns++; L.traders.add(tr.trader); L.volRaw += tr.q; }
-function addTrade(log, quiet) {
-  const curve = lc(log.address), L = S.launches.get(curve), tr = parseTrade(log);
-  const w = S.wallets.find(x => x.a === tr.trader);
-  if (w && !quiet) {
-    S.wfeed.unshift({ w, curve, tr }); S.wfeed.length = Math.min(S.wfeed.length, 100);
-    if (!L) resolveCurve(curve);
-    note(`<b>${esc(w.name || short(w.a))}</b> ${tr.buy ? '<span class="up">bought</span>' : '<span class="down">sold</span>'} ${L ? `<a href="#t/${L.token}">${esc(L.symbol || short(L.token))}</a>` : short(curve)}`, !S.notif);
-  }
-  if (!L || L.trades.some(x => x.k === tr.k)) return;
-  L.trades.push(tr); if (L.trades.length > 4000) L.trades.shift();
-  count(L, tr); L.lastTrade = tr.ts; L.dirty = true; S.tradeCount++;
-  if (S.tk && S.tk.L === L) S.tk.redraw = true;
-}
-function tradeMc(L, tr) {                      // market cap implied by a trade, in USD when the quote asset has a USD price
-  const p = pairMeta(L.pair), t = toNum(tr.t, 18); if (!t) return null;
-  const mc = toNum(tr.q, p.dec) / t * CFG.supply, u = pairUsd(p);
-  return u != null ? mc * u : mc;
-}
-function mcOf(L) { if (L.mcapQ == null) return null; const u = pairUsd(pairMeta(L.pair)); return u != null ? L.mcapQ * u : null; }
-function volOf(L) { const p = pairMeta(L.pair), u = pairUsd(p); return u != null ? toNum(L.volRaw, p.dec) * u : null; }
-function mcText(L) {
-  if (L.mcapQ == null) return '—';
-  const p = pairMeta(L.pair), u = pairUsd(p);
-  return u != null ? fmtUsd(L.mcapQ * u) : compact(L.mcapQ) + ' ' + esc(p.sym);
-}
-function volText(L) { const p = pairMeta(L.pair), v = volOf(L); return v != null ? fmtUsd(v) : compact(toNum(L.volRaw, p.dec)) + ' ' + esc(p.sym); }
-async function resolveToken(token, expectCurve) {   // finds a launch outside the scan window through the factory
-  token = lc(token);
-  if (S.byToken.has(token)) return S.byToken.get(token);
+const call = (to, data, block = 'latest') => ['eth_call', [{ to, data }, block]];
+const pad = a => a.slice(2).toLowerCase().padStart(64, '0');
+const okWord = r => typeof r === 'string' && r.length >= 66;
+function decStr(r) {
+  if (!okWord(r)) return '';
   try {
-    const r = await rpc('eth_call', [{ to: CFG.factory, data: SEL.getLaunchedToken + padA(token) }, 'latest']);
-    if (!(r && r.length >= 2 + 64 * 6 && lc(addrW(r, 0)) === token && lc(addrW(r, 1)) !== ZERO)) return null;
-    if (expectCurve && lc(addrW(r, 1)) !== lc(expectCurve)) return null;
-    return addLaunch({ topics: [TOPIC.launch, '0x' + padA(token), '0x' + padA(addrW(r, 1)), '0x' + padA(addrW(r, 2))], data: '0x' + padA(addrW(r, 4)) + pad(0) + pad(W(r, 5)), blockNumber: hx(Math.max(1, S.head - 9_000_000)) }, true);
-  } catch { return null; }
+    const h = r.slice(2); let s = '';
+    if (h.length >= 192) { const len = Number(BigInt('0x' + h.slice(64, 128))); const body = h.slice(128, 128 + Math.min(len, 64) * 2); for (let i = 0; i < body.length; i += 2) s += String.fromCharCode(parseInt(body.substr(i, 2), 16)); }
+    else for (let i = 0; i < 64; i += 2) { const c = parseInt(h.substr(i, 2), 16); if (c) s += String.fromCharCode(c); }
+    return s.replace(/[^\x20-\x7e]/g, '').trim().slice(0, 14);
+  } catch { return ''; }
 }
-async function resolveCurve(curve) {
-  curve = lc(curve);
-  if (S.launches.has(curve)) return S.launches.get(curve);
-  try { const r = await rpc('eth_call', [{ to: curve, data: SEL.token }, 'latest']); return await resolveToken(addrW(r, 0), curve); } catch { return null; }
-}
+const sqrtToPrice = (sq, d0, d1) => { const x = Number(sq) / 2 ** 96; return x * x * 10 ** (d0 - d1); };   // token1 per token0
+const quoteUsd = p => p.quoteSym === 'USDG' ? 1 : S.ethUsd;
 
-/* ---------- chain reads ---------- */
-async function syncHead() {
-  const b = await rpc('eth_getBlockByNumber', ['latest', false]);
-  S.head = Number(b.number); S.headTs = Number(b.timestamp);
+function applySlot(p, slot, liq, fg0, fg1) {
+  if (okWord(slot)) { const p01 = sqrtToPrice(W(slot, 0), p.t0.dec, p.t1.dec); if (p01 > 0 && isFinite(p01)) p.P = p.quoteIs1 ? p01 : 1 / p01; }
+  if (okWord(liq)) p.L = Number(W(liq, 0)) / 10 ** ((p.t0.dec + p.t1.dec) / 2);
+  if (okWord(fg0) && okWord(fg1)) p.fg = [W(fg0, 0).toString(), W(fg1, 0).toString()];
 }
-async function scanWindow(topics, seconds) {   // shrinks the window when the RPC returns too many logs
-  let span = Math.min(Math.floor(S.rate * seconds), 5_000_000, S.head);
-  for (let k = 0; k < 5; k++) {
-    try {
-      const logs = await rpc('eth_getLogs', [{ address: CFG.factory, topics, fromBlock: hx(S.head - span), toBlock: hx(S.head) }]);
-      if (logs.length < 9500 || k === 4) return logs;
-    } catch (e) { if (k === 4) throw e; }
-    span = Math.floor(span / 3);
-  }
-  return [];
+/* fees earned by one unit of (decimal-normalised) liquidity between two fee-growth readings: { b: base, q: quote } */
+function feeDelta(p, from, to) {
+  if (!from || !to) return null;
+  const M = (1n << 256n) - 1n, d = i => { const v = (BigInt(to[i]) - BigInt(from[i])) & M; return Number((v * 10n ** 36n) >> 128n) / 1e36; };
+  const f0 = d(0) * 10 ** ((p.t1.dec - p.t0.dec) / 2), f1 = d(1) * 10 ** ((p.t0.dec - p.t1.dec) / 2);
+  if (!isFinite(f0) || !isFinite(f1) || f0 > 1e12 || f1 > 1e12) return null;
+  return p.quoteIs1 ? { b: f0, q: f1 } : { b: f1, q: f0 };
 }
-async function loadEthUsd() {
-  try {
-    const r = await rpc('eth_call', [{ to: CFG.wethUsdgPool, data: SEL.slot0 }, 'latest']);
-    const s = W(r, 0); const v = Number((s * s * 10n ** 18n) >> 192n) / 1e6;   // USDG(6) per WETH(18)
-    if (v > 50 && v < 1e6) S.ethUsd = v;
-  } catch { }
-  $('ethUsd').textContent = S.ethUsd ? '$' + S.ethUsd.toLocaleString('en-US', { maximumFractionDigits: 0 }) : '—';
-}
-function decodeInfo(L, r) {
-  try {
-    const h = r.slice(2);
-    L.logo = safeUrl(strAt(h, Number(W(r, 1))));
-    L.desc = clean(strAt(h, Number(W(r, 2))), 280);
-    const so = Number(W(r, 3)), soc = i => strAt(h, so + parseInt(h.substr((so + 32 * i) * 2, 64), 16));
-    const tw = clean(soc(0), 200);
-    L.links = {
-      X: safeUrl(tw) || (/^@?\w{1,15}$/.test(tw) ? 'https://x.com/' + tw.replace('@', '') : null),
-      Telegram: safeUrl(soc(1)), Website: safeUrl(soc(3)),
-    };
-  } catch { }
-}
-async function refreshStates(extra = []) {
-  const all = [...S.launches.values()];
-  const newest = all.filter(L => !L.old).sort((a, b) => b.block - a.block).slice(0, 30);
-  const dirty = all.filter(L => L.dirty && !newest.includes(L)).sort((a, b) => b.lastTrade - a.lastTrade).slice(0, 40);
-  const set = new Set([...newest.filter(L => L.dirty || L.qR == null), ...dirty, ...extra]);
-  if (S.tk?.L) set.add(S.tk.L);
-  for (const t of S.favs) { const L = S.byToken.get(t); if (L && (L.dirty || L.qR == null)) set.add(L); }
-  const calls = [], map = [];
-  for (const L of set) {
-    if (!L.meta) {
-      calls.push(call(L.token, SEL.name), call(L.token, SEL.symbol), call(L.token, SEL.getTokenInfo), call(L.token, SEL.balanceOf + padA(L.deployer)), call(L.curve, SEL.creatorTaxBps));
-      map.push([L, 'name'], [L, 'symbol'], [L, 'info'], [L, 'dev'], [L, 'tax']);
-    }
-    calls.push(call(L.curve, SEL.getReserves), call(L.curve, SEL.realQuoteReserve)); map.push([L, 'res'], [L, 'real']);
-  }
-  for (const g of S.grads) if (!g.meta && !S.byToken.get(g.token)?.meta) { calls.push(call(g.token, SEL.name), call(g.token, SEL.symbol)); map.push([g, 'name'], [g, 'symbol']); }
-  const res = await batch(calls);
-  res.forEach((r, i) => {
-    const [L, k] = map[i]; if (r == null) return;
-    if (k === 'name') { L.name = clean(decStr(r)); }
-    else if (k === 'symbol') { L.symbol = clean(decStr(r), 16); L.meta = true; }
-    else if (k === 'info') decodeInfo(L, r);
-    else if (k === 'dev') L.devPct = toNum(W(r, 0), 18) / CFG.supply * 100;
-    else if (k === 'tax') L.tax = Number(W(r, 0)) / 100;
-    else if (k === 'res') {
-      L.qR = W(r, 0); L.tR = W(r, 1); L.dirty = false;
-      const p = pairMeta(L.pair), t = toNum(L.tR, 18);
-      L.mcapQ = t ? toNum(L.qR, p.dec) / t * CFG.supply : null;
-    } else if (k === 'real') {
-      L.real = W(r, 0);
-      L.progress = L.threshold > 0n ? Math.min(1, Number(L.real * 10000n / L.threshold) / 10000) : 0;
-    }
+async function readPools(ids) {
+  const a = await batch(ids.flatMap(id => [call(id, SEL.token0), call(id, SEL.token1), call(id, SEL.fee)]));
+  const found = [];
+  ids.forEach((id, i) => { const [t0, t1, fee] = a.slice(i * 3, i * 3 + 3); if (okWord(t0) && okWord(t1) && okWord(fee)) found.push({ id, t0: { a: '0x' + t0.slice(26) }, t1: { a: '0x' + t1.slice(26) }, fee: Number(W(fee, 0)) / 1e6 }); });
+  const b = await batch(found.flatMap(p => [call(p.t0.a, SEL.symbol), call(p.t1.a, SEL.symbol), call(p.t0.a, SEL.decimals), call(p.t1.a, SEL.decimals), call(p.t0.a, SEL.balanceOf + pad(p.id)), call(p.t1.a, SEL.balanceOf + pad(p.id))]));
+  const out = [];
+  found.forEach((p, i) => {
+    const [s0, s1, d0, d1, b0, b1] = b.slice(i * 6, i * 6 + 6);
+    if (!okWord(d0) || !okWord(d1)) return;
+    p.t0.dec = Number(W(d0, 0)); p.t1.dec = Number(W(d1, 0)); if (p.t0.dec > 36 || p.t1.dec > 36) return;
+    p.t0.sym = decStr(s0) || short(p.t0.a); p.t1.sym = decStr(s1) || short(p.t1.a);
+    const is = (t, a) => lc(t.a) === a;
+    if (is(p.t0, CFG.usdg)) p.t0.sym = 'USDG'; if (is(p.t1, CFG.usdg)) p.t1.sym = 'USDG';
+    if (is(p.t0, CFG.weth)) p.t0.sym = 'WETH'; if (is(p.t1, CFG.weth)) p.t1.sym = 'WETH';
+    const q1 = is(p.t1, CFG.usdg) || (is(p.t1, CFG.weth) && !is(p.t0, CFG.usdg)), q0 = is(p.t0, CFG.usdg) || is(p.t0, CFG.weth);
+    if (!q1 && !q0) return;                                        // priced against USDG or WETH only
+    p.quoteIs1 = q1; p.quoteSym = (q1 ? p.t1 : p.t0).sym; p.baseSym = (q1 ? p.t0 : p.t1).sym;
+    p.bal0 = okWord(b0) ? Number(W(b0, 0)) / 10 ** p.t0.dec : 0; p.bal1 = okWord(b1) ? Number(W(b1, 0)) / 10 ** p.t1.dec : 0;
+    p.venue = 'Uniswap V3'; out.push(p);
   });
-  if (S.launches.size > 900) {                 // forget the oldest inactive launches
-    const keep = new Set([S.tk?.L, ...(S.pf?.rows || []).map(r => r.L)]);
-    const old = all.sort((a, b) => Math.max(b.ts || 0, b.lastTrade) - Math.max(a.ts || 0, a.lastTrade)).slice(700);
-    for (const L of old) if (!keep.has(L) && !S.favs.has(L.token)) { S.launches.delete(L.curve); S.byToken.delete(L.token); }
+  return out;
+}
+const tvlUsd = p => { const q = quoteUsd(p); if (!q || !p.P) return null; const bb = p.quoteIs1 ? p.bal0 : p.bal1, bq = p.quoteIs1 ? p.bal1 : p.bal0; return (bb * p.P + bq) * q; };
+/* quote value earned per unit of liquidity per second, measured over the last day (or the longest window the node serves) */
+const feeRate = p => p.rate ?? null;
+const volUsd = p => p.rate != null && p.L && quoteUsd(p) ? p.rate * p.L * 86400 / p.fee * quoteUsd(p) : null;
+const feeApr = p => { const t = tvlUsd(p); return p.rate != null && t ? p.rate * p.L * 86400 * 365 * quoteUsd(p) / t * 100 : null; };
+
+async function refreshChain(first) {
+  const ps = [...S.pools.values()].filter(p => !p.sample);
+  const calls = [['eth_blockNumber', []], ['eth_gasPrice', []], call(CFG.ethUsdPool, SEL.slot0), ...ps.flatMap(p => [call(p.id, SEL.slot0), call(p.id, SEL.liquidity), call(p.id, SEL.fg0), call(p.id, SEL.fg1)])];
+  const r = await batch(calls);
+  if (!r[0]) throw new Error('no answer');
+  S.block = parseInt(r[0], 16); if (r[1]) S.gasWei = Number(BigInt(r[1]));
+  if (okWord(r[2])) { const v = sqrtToPrice(W(r[2], 0), 18, 6); if (v > 50 && v < 1e6) S.ethUsd = v; }
+  ps.forEach((p, i) => applySlot(p, ...r.slice(3 + i * 4, 7 + i * 4)));
+  if (first) return;
+  S.live = true;
+}
+async function measureRates() {                 // fee growth a day ago → today's fee rate per pool
+  const ps = [...S.pools.values()].filter(p => !p.sample && p.fg);
+  if (!ps.length || !S.block) return;
+  let spb = 0.25;
+  try { const [n, o] = await batch([['eth_getBlockByNumber', ['latest', false]], ['eth_getBlockByNumber', ['0x' + Math.max(1, S.block - 20000).toString(16), false]]]); const dt = parseInt(n.timestamp, 16) - parseInt(o.timestamp, 16); if (dt > 0) spb = dt / (parseInt(n.number, 16) - parseInt(o.number, 16)); } catch { }
+  for (const hours of [24, 6, 1]) {
+    const back = Math.round(hours * 3600 / spb), tag = '0x' + Math.max(1, S.block - back).toString(16);
+    let r; try { r = await batch(ps.flatMap(p => [call(p.id, SEL.fg0, tag), call(p.id, SEL.fg1, tag)])); } catch { continue; }
+    let got = 0;
+    ps.forEach((p, i) => { if (p.rate != null || !okWord(r[i * 2]) || !okWord(r[i * 2 + 1])) return; const d = feeDelta(p, [W(r[i * 2], 0).toString(), W(r[i * 2 + 1], 0).toString()], p.fg); if (d) { p.rate = (d.b * p.P + d.q) / (hours * 3600); p.rateHours = hours; got++; } });
+    if (ps.every(p => p.rate != null)) break;
   }
+}
+
+/* sample numbers, used only when the chain does not answer */
+function rng(seed) { let s = seed >>> 0; return () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; }; }
+function synthCandles(P, dailyVol, seed, n = 360) {
+  const r = rng(seed), out = []; let p = P; const step = dailyVol / Math.sqrt(24), now = Math.floor(Date.now() / 3600000) * 3600;
+  for (let i = 0; i < n; i++) { const g = (r() + r() + r() + r() - 2) * 1.73; const o = p; p = p / Math.exp(g * step); out.unshift({ time: now - i * 3600, open: p, high: Math.max(o, p) * (1 + r() * step * .4), low: Math.min(o, p) * (1 - r() * step * .4), close: o }); }
+  return out;
+}
+function loadSample() {
+  S.live = false; S.ethUsd = S.ethUsd || 2450; S.gasWei = S.gasWei || 5e7;
+  const px = { WETH: 2450, cbBTC: 38.2, NVDA: 141, AAPL: 232, MSFT: 438, TSLA: 356, GOOGL: 188, SPY: 602, QQQ: 521, GLD: 247, PONS: 0.000021, VIRTUAL: 0.00052 };
+  const fees = [.0001, .0005, .003, .0005, .003, .003, .003, .0005, .003, .0005, .003, .003, .003];
+  CFG.pools.forEach(([id, label], i) => {
+    const [b, q] = label.split(' / '), P = px[b] || 1, tvl = [4.2e6, 2.6e6, 9e5, 7e5, 5e5, 4.6e5, 6e5, 3e5, 3.4e5, 2.2e5, 1.8e5, 2.4e5, 1.5e5][i], qU = q === 'USDG' ? 1 : S.ethUsd;
+    const p = { id, sample: true, venue: 'Uniswap V3', fee: fees[i], baseSym: b, quoteSym: q, quoteIs1: true, t0: { sym: b, dec: 18, a: id }, t1: { sym: q, dec: 18, a: id }, P };
+    p.bal0 = tvl / 2 / qU / P; p.bal1 = tvl / 2 / qU; p.L = tvl / qU / (2 * Math.sqrt(P)) * 9;
+    p.rate = tvl * [.7, .9, .5, .6, .4, .4, .8, .5, .5, .4, .3, 1.2, 1.4][i] / qU * p.fee / 86400 / p.L; p.rateHours = 24;
+    p.candles = synthCandles(P, b === 'WETH' ? .028 : q === 'WETH' ? .06 : .018, 7 + i * 13); p.hist = 'sample';
+    S.pools.set(id, p);
+  });
 }
 async function boot() {
   try {
-    await syncHead();
-    const span = Math.min(20000, S.head - 1);
-    const b = await rpc('eth_getBlockByNumber', [hx(S.head - span), false]);
-    const dt = S.headTs - Number(b.timestamp); if (dt > 0) S.rate = span / dt;
-    loadEthUsd();
-    const [ll, gl] = await Promise.all([scanWindow([TOPIC.launch], 3 * 3600), scanWindow([TOPIC.grad], 12 * 3600)]);
-    ll.forEach(l => addLaunch(l)); gl.forEach(addGrad);
-    try {                                      // last 5 minutes of trades, to seed volumes and counters
-      const tl = await rpc('eth_getLogs', [{ topics: [[TOPIC.buy, TOPIC.sell]], fromBlock: hx(S.head - Math.floor(S.rate * 300)), toBlock: hx(S.head) }]);
-      tl.forEach(l => addTrade(l, true));
-    } catch { }
-    S.cursor = S.head; S.ready = true;
-    await Promise.all([...new Set([...S.favs, ...S.recent.map(r => r.t)])].slice(0, 30).map(t => resolveToken(t)));
-    await refreshStates(); setRpc(true);
-  } catch (e) { setRpc(false, e.message); }
-  render();
-  if (S.tk) openToken(S.tk.token);
-  if (S.account && S.ready) loadPortfolio();
+    await refreshChain(true);
+    const ids = [...new Set([...CFG.pools.map(p => p[0]), ...DB.custom.map(lc)])];
+    (await readPools(ids)).forEach(p => S.pools.set(p.id, p));
+    if (!S.pools.size) throw new Error('no pools');
+    await refreshChain();
+    await measureRates().catch(() => { });
+  } catch { S.pools.clear(); loadSample(); }
+  S.ready = true; tickAll(); paintChrome(); route();
+  setInterval(poll, CFG.poll);
 }
 async function poll() {
-  if (S.busy || document.hidden) return; S.busy = true;
-  try {
-    if (!S.ready) { await boot(); return; }
-    await syncHead();
-    let from = S.cursor + 1; const maxGap = Math.floor(S.rate * 120);
-    if (S.head - from > maxGap) from = S.head - maxGap;
-    if (from <= S.head) {
-      const [fl, tl, gas] = await batch([
-        ['eth_getLogs', [{ address: CFG.factory, topics: [[TOPIC.launch, TOPIC.grad]], fromBlock: hx(from), toBlock: hx(S.head) }]],
-        ['eth_getLogs', [{ topics: [[TOPIC.buy, TOPIC.sell]], fromBlock: hx(from), toBlock: hx(S.head) }]],
-        ['eth_gasPrice', []],
-      ]);
-      if (gas) S.gas = Number(BigInt(gas)) / 1e9;
-      if (fl && tl) {
-        for (const l of fl) l.topics[0] === TOPIC.launch ? addLaunch(l) : addGrad(l);
-        tl.forEach(l => addTrade(l)); S.cursor = S.head;
-      }
-    }
-    await refreshStates(S.pf?.rows ? S.pf.rows.map(r => r.L).filter(Boolean) : []);
-    setRpc(true);
-  } catch (e) { setRpc(false, e.message); }
-  finally { S.busy = false; }
-  render();
-}
-function setRpc(ok, msg) {
-  const p = $('rpcPill'); p.className = 'status ' + (ok ? 'ok' : 'bad');
-  $('rpcTxt').textContent = ok ? 'Connection is stable' : 'RPC unreachable';
-  p.title = ok ? `${S.rpc} · ${S.lat} ms` : (msg || '') + ' — ' + S.rpc;
-  $('gasTxt').textContent = S.gas != null ? compact(S.gas, 3) + ' gwei' : '—';
+  if (S.live) { try { await refreshChain(); } catch { S.stale = true; paintChrome(); return; } S.stale = false; }
+  else if (S.live === false) for (const p of S.pools.values()) { const r = rng(Date.now() & 0xffff ^ p.id.charCodeAt(5)); p.P *= 1 + (r() - .5) * .0016; }   // sample prices drift so the page stays alive
+  tickAll(); paintChrome(); paintLive();
 }
 
-/* ---------- filters & column controls ---------- */
-const COLS = { new: 'New', hot: 'Final Stretch', grad: 'Migrated' };
-const FFIELDS = [
-  ['mcMin', 'Min market cap ($)', 'num'], ['mcMax', 'Max market cap ($)', 'num'],
-  ['progMin', 'Min bonding curve (%)', 'num'], ['progMax', 'Max bonding curve (%)', 'num'],
-  ['ageMin', 'Min age (minutes)', 'num'], ['ageMax', 'Max age (minutes)', 'num'],
-  ['txMin', 'Min transactions', 'num'], ['volMin', 'Min volume ($)', 'num'],
-  ['devMax', 'Max dev holding (%)', 'num'], ['taxMax', 'Max creator tax (%)', 'num'],
-  ['pair', 'Quote asset', 'sel', [['', 'Any'], ['ETH', 'ETH'], ['USDG', 'USDG']]],
-  ['sort', 'Sort by', 'sel', [['', 'Default'], ['progress', 'Bonding curve'], ['mc', 'Market cap'], ['vol', 'Volume'], ['tx', 'Transactions'], ['recent', 'Last trade'], ['age', 'Newest']]],
-  ['logo', 'Has a logo', 'chk'], ['social', 'Has an X or website link', 'chk'], ['fav', 'Watchlist only', 'chk'],
-];
-function pass(L, f, ts, q) {
-  if (q && !`${L.symbol} ${L.name} ${L.token}`.toLowerCase().includes(q)) return false;
-  if (f.fav && !S.favs.has(L.token)) return false;
-  const age = ts ? (Date.now() / 1000 - ts) / 60 : null;
-  if (f.ageMin && !(age >= f.ageMin)) return false;
-  if (f.ageMax && !(age <= f.ageMax)) return false;
-  if (f.logo && !L.logo) return false;
-  if (f.social && !(L.links && (L.links.X || L.links.Website))) return false;
-  if (L.curve) {
-    const mc = mcOf(L), pr = (L.progress ?? 0) * 100;
-    if (f.mcMin && !(mc >= f.mcMin)) return false;
-    if (f.mcMax && !(mc <= f.mcMax)) return false;
-    if (f.progMin && pr < f.progMin) return false;
-    if (f.progMax && pr > f.progMax) return false;
-    if (f.txMin && L.n < f.txMin) return false;
-    if (f.volMin && !(volOf(L) >= f.volMin)) return false;
-    if (f.devMax && !(L.devPct <= f.devMax)) return false;
-    if (f.taxMax != null && f.taxMax !== '' && !(L.tax <= f.taxMax)) return false;
-    if (f.pair && pairMeta(L.pair).sym !== f.pair) return false;
-  } else if (f.mcMin || f.txMin || f.volMin) return false;
+/* ---------- price history (optional service) ---------- */
+async function loadHistory(p) {
+  if (p.candles || p.histTried) return; p.histTried = true;
+  if (!p.sample) {
+    for (const q of ['start=' + new Date(Date.now() - 15 * 864e5).toISOString().slice(0, 10) + '&interval=1h&limit=366', 'start=-24h&interval=5m&limit=288']) {
+      try {
+        const r = await fetch(`${CFG.dexApi}/pools/${p.id}/ohlcv?${q}`); if (!r.ok) continue;
+        const j = await r.json();
+        let c = (Array.isArray(j) ? j : []).map(c => ({ time: Math.floor(Date.parse(c.time_open) / 1000), open: +c.open, high: +c.high, low: +c.low, close: +c.close })).filter(c => c.time && c.close > 0 && c.open > 0).sort((a, b) => a.time - b.time);
+        if (c.length < 12) continue;
+        const last = c[c.length - 1].close, near = (a, b) => Math.abs(a / b - 1) < .08;
+        if (!near(last, p.P) && near(1 / last, p.P)) c = c.map(k => ({ time: k.time, open: 1 / k.open, high: 1 / k.low, low: 1 / k.high, close: 1 / k.close }));
+        const f = p.P / c[c.length - 1].close;                       // express history in this pool's price
+        p.candles = c.map(k => ({ time: k.time, open: k.open * f, high: k.high * f, low: k.low * f, close: k.close * f })); p.hist = 'real'; return;
+      } catch { }
+    }
+  }
+  p.candles = synthCandles(p.P, p.quoteSym === 'USDG' && p.baseSym !== 'WETH' ? .02 : .035, parseInt(p.id.slice(2, 8), 16)); p.hist = 'synthetic';
+}
+const dailyVol = c => { if (!c || c.length < 8) return .03; const dt = (c[c.length - 1].time - c[0].time) / (c.length - 1); let s = 0; for (let i = 1; i < c.length; i++) s += Math.log(c[i].close / c[i - 1].close) ** 2; return Math.sqrt(s / (c.length - 1) * 86400 / dt); };
+function bandsFor(p) { const v = dailyVol(p.candles) * 100, r = x => clamp(+(x < 3 ? x.toFixed(1) : Math.round(x)), .4, 80); return [{ k: 'Tight', w: r(v * 1.5), d: 15 }, { k: 'Balanced', w: r(v * 3.5), d: 60 }, { k: 'Wide', w: r(v * 8), d: 240 }]; }
+
+/* ---------- concentrated-liquidity maths (base x, quote y, price P = quote per base) ---------- */
+const edges = (P, w) => ({ a: P / (1 + w / 200), b: P * (1 + w / 200) });
+const amounts = (L, a, b, P) => { const sp = Math.sqrt(clamp(P, a, b)); return { x: L * (1 / sp - 1 / Math.sqrt(b)), y: L * (sp - Math.sqrt(a)) }; };
+const worthOf = (L, a, b, P) => { const { x, y } = amounts(L, a, b, P); return x * P + y; };
+const liqFor = (V, a, b, P) => V / worthOf(1, a, b, P);
+const depth = w => 1 / (1 - (1 + w / 200) ** -0.5);            // how many times deeper than the same money spread over every price
+/* place what the position holds against the price, without swapping */
+function replace(L, a, b, P, w) {
+  const { x, y } = amounts(L, a, b, P), k = (1 + w / 200) ** 2;
+  if (P >= b) { const nb = P, na = P / k; return { a: na, b: nb, L: y / (Math.sqrt(nb) - Math.sqrt(na)) }; }
+  const na = P, nb = P * k; return { a: na, b: nb, L: x / (1 / Math.sqrt(na) - 1 / Math.sqrt(nb)) };
+}
+const moveCostEth = () => CFG.moveGas * (S.gasWei || 5e7) / 1e18;
+
+/* ---------- the paper keeper ---------- */
+const poolOf = pos => S.pools.get(pos.pool);
+const posWorth = (pos, P) => worthOf(pos.L, pos.a, pos.b, P);
+const posFees = (pos, P) => pos.fb * P + pos.fq;
+function tickPos(pos, p, now) {
+  const P = p.P, inR = P >= pos.a && P <= pos.b;
+  if (p.sample) { if (inR && pos.wasIn && pos.seen) pos.fq += pos.L * p.rate * Math.min(86400, (now - pos.seen) / 1000) * p.L / (p.L + pos.L); }
+  else if (p.fg) { const d = pos.fg && inR && pos.wasIn ? feeDelta(p, pos.fg, p.fg) : null; if (d) { const k = pos.L * p.L / (p.L + pos.L); pos.fb += d.b * k; pos.fq += d.q * k; } pos.fg = p.fg; }
+  pos.wasIn = inR; pos.seen = now;
+  if (pos.stop && P <= pos.stop) return closePos(pos, 'Stop reached at ' + sig(P) + ' ' + p.quoteSym);
+  if (inR) { pos.outSince = null; pos.paused = false; return; }
+  if (!pos.outSince) { pos.outSince = now; logEv(pos.id, pos.pair, 'Out of range', 'Price ' + sig(P) + ' left the band ' + sig(pos.a) + ' – ' + sig(pos.b)); }
+  if (pos.auto && now - pos.outSince >= pos.delay * 60000) movePos(pos, 'keeper');
+}
+function movePos(pos, by) {
+  const p = poolOf(pos), cost = moveCostEth();
+  if (DB.tank < cost) { if (!pos.paused) { pos.paused = true; logEv(pos.id, pos.pair, 'Keeper paused', 'The gas tank is empty'); } return false; }
+  const n = replace(pos.L, pos.a, pos.b, p.P, pos.w);
+  if (!isFinite(n.L) || n.L <= 0) return false;
+  DB.tank -= cost; pos.gas += cost; pos.moves++; pos.paused = false;
+  if (pos.compound && p.P >= pos.b && posFees(pos, p.P) > 0) { n.L += posFees(pos, p.P) / (Math.sqrt(n.b) - Math.sqrt(n.a)); pos.cmp = (pos.cmp || 0) + posFees(pos, p.P); pos.fb = 0; pos.fq = 0; }
+  Object.assign(pos, n); pos.outSince = null; pos.wasIn = true;
+  logEv(pos.id, pos.pair, by === 'keeper' ? 'Keeper moved the band' : 'Band moved by hand', 'New band ' + sig(n.a) + ' – ' + sig(n.b) + ', gas ' + sig(cost) + ' ETH');
   return true;
 }
-const SORTS = { progress: L => L.progress ?? 0, mc: L => mcOf(L) ?? 0, vol: L => volOf(L) ?? 0, tx: L => L.n, recent: L => L.lastTrade, age: L => L.block };
-function sorted(list, f, def) { const k = SORTS[f.sort || def]; return list.sort((a, b) => k(b) - k(a)); }
-const fCount = f => Object.entries(f).filter(([, v]) => v !== '' && v != null && v !== false).length;
-function openFilters(col) {
-  S.fcol = col;
-  $('fTabs').innerHTML = Object.entries(COLS).map(([k, l]) => `<button data-fcol="${k}" class="${k === col ? 'on' : ''}">${l}</button>`).join('');
-  const f = S.filters[col];
-  $('fBody').innerHTML = FFIELDS.map(([k, label, type, opt]) => {
-    if (type === 'chk') return `<label class="chk full"><input type="checkbox" data-f="${k}" ${f[k] ? 'checked' : ''}> ${label}</label>`;
-    if (type === 'sel') return `<label>${label}<select data-f="${k}">${opt.map(([v, l]) => `<option value="${v}" ${f[k] === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>`;
-    return `<label>${label}<input data-f="${k}" inputmode="decimal" value="${esc(f[k] ?? '')}"></label>`;
-  }).join('');
-  $('filters').hidden = false;
+function closePos(pos, why) {
+  const p = poolOf(pos), out = posWorth(pos, p.P) + posFees(pos, p.P);
+  DB.bal[p.quoteSym] = (DB.bal[p.quoteSym] || 0) + out;
+  DB.positions = DB.positions.filter(x => x.id !== pos.id);
+  DB.closed.unshift({ id: pos.id, pair: pos.pair, quote: p.quoteSym, opened: pos.opened, closed: Date.now(), putIn: pos.putIn, got: out + pos.paid, gas: pos.gas, moves: pos.moves, why });
+  logEv(pos.id, pos.pair, 'Position closed', why + ': ' + sig(out) + ' ' + p.quoteSym + ' returned');
 }
-function readFilters() {
-  const f = {};
-  document.querySelectorAll('#fBody [data-f]').forEach(el => {
-    const k = el.dataset.f, type = FFIELDS.find(x => x[0] === k)[2];
-    if (type === 'chk') { if (el.checked) f[k] = true; }
-    else if (type === 'num') { const v = num(el.value); if (v > 0) f[k] = v; }
-    else if (el.value.trim()) f[k] = el.value.trim();
-  });
-  S.filters[S.fcol] = f; store('m98filters', S.filters); ctlState();
+function tickAll() {
+  const now = Date.now();
+  for (const pos of [...DB.positions]) { const p = poolOf(pos); if (p && p.P) tickPos(pos, p, now); }
+  save();
 }
-function buildCtl() {
-  document.querySelectorAll('[data-ctl]').forEach(box => {
-    const c = box.dataset.ctl, st = S.cols[c];
-    box.innerHTML = `<input class="cq" data-cq="${c}" placeholder="Search" spellcheck="false">` +
-      (c !== 'grad' ? `<div class="grp" title="Quick-buy amount and slippage preset">${ic('bolt')}<input data-camt="${c}" inputmode="decimal" value="${st.amt}">${ic('eth')}<span class="dv"></span>${[0, 1, 2].map(i => `<button class="pp" data-cpre="${c}:${i}">P${i + 1}</button>`).join('')}<button class="pp" data-act="tset" data-col="${c}" title="Trading settings">${ic('sliders')}</button></div>` : '') +
-      `<button class="icb" data-filter="${c}" title="Filters">${ic('filter')}</button>`;
-  });
-  ctlState();
-}
-function ctlState() {
-  document.querySelectorAll('[data-cpre]').forEach(b => { const [c, i] = b.dataset.cpre.split(':'); b.classList.toggle('on', S.cols[c].pre === +i); b.title = `Preset ${+i + 1} · slippage ${S.presets[+i].buy.slip}%`; });
-  document.querySelectorAll('[data-filter]').forEach(b => b.classList.toggle('dot', fCount(S.filters[b.dataset.filter]) > 0));
-}
-const saveCols = () => store('m98cols', { new: { amt: S.cols.new.amt, pre: S.cols.new.pre }, hot: { amt: S.cols.hot.amt, pre: S.cols.hot.pre } });
-
-/* ---------- Pulse ---------- */
-function avatarHtml(o) {
-  const ini = esc((o.symbol || '?').slice(0, 3).toUpperCase());
-  return S.logos && o.logo ? `<img src="${esc(o.logo)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.replaceWith(document.createTextNode('${ini}'))">` : ini;
-}
-const starHtml = t => `<button class="star ${S.favs.has(t) ? 'on' : ''}" data-fav="${t}" title="Watchlist">${ic('star')}</button>`;
-function reconcile(box, items, emptyMsg) {
-  if (!items.length) { if (!box._hover || !box.querySelector('.card')) box.innerHTML = `<div class="empty">${emptyMsg}</div>`; return; }
-  const old = new Map([...box.children].filter(c => c.dataset.k).map(c => [c.dataset.k, c]));
-  const els = items.map(it => {
-    let el = old.get(it.k);
-    if (!el) { el = document.createElement('div'); el.className = 'card'; el.dataset.k = it.k; el.dataset.token = it.token; el.innerHTML = '<div class="left"></div><div class="mid"></div><div class="rt"></div>'; }
-    const [left, mid, rt] = el.children;
-    left.html = it.left; mid.html = it.mid; rt.html = it.rt;
-    return el;
-  });
-  if (box._hover && box.querySelector('.card')) return;   // pointer over the column: keep the order frozen
-  const cur = [...box.children];
-  if (cur.length !== els.length || cur.some((c, i) => c !== els[i])) box.replaceChildren(...els);
-}
-function linksHtml(L) {
-  const l = L.links || {}, a = (u, i, t) => u ? `<a href="${esc(u)}" target="_blank" rel="noopener noreferrer" title="${t}">${ic(i)}</a>` : '';
-  return a(l.X, 'x', 'X') + a(l.Website, 'globe', 'Website') + a(l.Telegram, 'send', 'Telegram');
-}
-const leftHtml = (o, t) => `<div class="av">${avatarHtml(o)}</div><button class="ad" data-cp="${t}" title="Copy address">${tiny(t)}</button>`;
-function cardOf(L, col) {
-  const p = pairMeta(L.pair), pr = L.progress ?? 0, done = L.graduated || pr >= 1, st = S.cols[col];
-  const dh = L.devPct != null ? `<span class="bd ${L.devPct > 20 ? 'r' : L.devPct < 5 ? 'g' : ''}" title="Dev holding">${ic('user')}${L.devPct.toFixed(L.devPct < 10 ? 1 : 0)}%</span>` : '';
-  const tax = L.tax != null ? `<span class="bd ${L.tax > 5 ? 'r' : ''}" title="Creator tax on every trade">Tax ${L.tax}%</span>` : '';
-  return {
-    k: L.token, token: L.token, left: leftHtml(L, L.token),
-    mid: `<div class="t"><span class="sym">${esc(L.symbol || short(L.token))}</span><span class="nm">${esc(L.name)}</span>${starHtml(L.token)}</div>
-      <div class="m"><span class="age">${fmtAge(L.ts)}</span>${linksHtml(L)}<span class="st" title="Unique traders seen">${ic('users')}${L.traders.size}</span><span class="st" title="${L.nb} buys / ${L.ns} sells">${ic('swap')}${L.n}</span></div>
-      <div class="dev"><a href="${CFG.explorer}/address/${L.deployer}" target="_blank" rel="noopener" title="Creator">${short(L.deployer)}</a></div>
-      <div class="badges">${dh}${tax}<span class="bd a" title="Bonding curve progress">${(pr * 100).toFixed(0)}%</span><span class="bd">${esc(p.sym)}</span></div>`,
-    rt: `<div class="vm"><span><i>V</i>${volText(L)}</span><span><i>MC</i><span class="mc">${mcText(L)}</span></span></div>${!done && p.native && st.amt > 0 ? `<button class="qb" data-qb="${L.token}" data-col="${col}" title="Quick buy · slippage ${S.presets[st.pre].buy.slip}%">${ic('bolt')}${st.amt} ETH</button>` : '<span></span>'}<i class="pg" style="width:${(pr * 100).toFixed(1)}%"></i>`,
-  };
-}
-function gradCard(g) {
-  const L = S.byToken.get(g.token), o = L || g;
-  return {
-    k: g.token, token: g.token, left: leftHtml(o, g.token),
-    mid: `<div class="t"><span class="sym">${esc(o.symbol || short(g.token))}</span><span class="nm">${esc(o.name)}</span>${starHtml(g.token)}</div>
-      <div class="m"><span class="age">${fmtAge(g.ts)}</span>${L ? linksHtml(L) : ''}${L ? `<span class="st">${ic('swap')}${L.n}</span>` : ''}</div>
-      <div class="badges"><span class="bd g">Migrated</span><span class="bd">Uniswap v4</span></div>`,
-    rt: L ? `<div class="vm"><span><i>V</i>${volText(L)}</span><span><i>MC</i><span class="mc">${mcText(L)}</span></span></div>` : '',
-  };
-}
-function render() {
-  if (S.view === 'pulse') {
-    const all = [...S.launches.values()], F = S.filters, C = S.cols, lq = c => C[c].q.trim().toLowerCase();
-    const live = all.filter(L => !L.graduated && (L.progress ?? 0) < 1);
-    const fresh = sorted(live.filter(L => !L.old && pass(L, F.new, L.ts, lq('new'))), F.new, 'age').slice(0, 50);
-    const hot = sorted(live.filter(L => L.qR != null && L.progress > 0.02 && pass(L, F.hot, L.ts, lq('hot'))), F.hot, 'progress').slice(0, 50);
-    const grads = S.grads.filter(g => pass(S.byToken.get(g.token) || g, F.grad, g.ts, lq('grad'))).slice(0, 50);
-    const wait = S.ready ? 'No tokens match right now.' : 'Reading the chain…';
-    reconcile($('colNew'), fresh.map(L => cardOf(L, 'new')), wait);
-    reconcile($('colHot'), hot.map(L => cardOf(L, 'hot')), wait);
-    reconcile($('colGrad'), grads.map(gradCard), wait);
-  }
-  renderStrip(); renderAcct();
-  if (S.view === 'token' && S.tk) renderToken();
-  if (S.view === 'track') renderTrack();
-  if (S.view === 'portfolio') renderPortfolio();
+function openPos(p, V, o) {
+  const { a, b } = edges(p.P, o.w), L = liqFor(V, a, b, p.P), h = amounts(L, a, b, p.P);
+  const pos = { id: DB.seq++, pool: p.id, pair: p.baseSym + ' / ' + p.quoteSym, a, b, w: o.w, L, putIn: V, hx: h.x, hy: h.y, opened: Date.now(), fb: 0, fq: 0, paid: 0, gas: 0, moves: 0, auto: o.auto, delay: o.delay, compound: o.compound, stop: o.stop || null, fg: p.fg || null, wasIn: true, seen: Date.now(), outSince: null };
+  DB.bal[p.quoteSym] -= V; DB.positions.unshift(pos);
+  logEv(pos.id, pos.pair, 'Position opened', sig(V) + ' ' + p.quoteSym + ' in the band ' + sig(a) + ' – ' + sig(b)); save(); return pos;
 }
 
-/* ---------- strip: watchlist / positions / recent ---------- */
-function renderStrip() {
-  document.querySelectorAll('[data-strip]').forEach(b => b.classList.toggle('on', b.dataset.strip === S.strip));
-  const chip = (t, L, sym, extra) => `<a href="#t/${t}"><span class="av xs">${avatarHtml(L || { symbol: sym })}</span>${esc((L && L.symbol) || sym || short(t))}${extra ? `<span>${extra}</span>` : ''}</a>`;
-  let h = '';
-  if (S.strip === 'watch') h = [...S.favs].map(t => { const L = S.byToken.get(t); return chip(t, L, '', L ? mcText(L) : ''); }).join('') || 'Star a token to pin it to your watchlist';
-  else if (S.strip === 'recent') h = S.recent.map(r => chip(r.t, S.byToken.get(r.t), r.s, '')).join('') || 'Tokens you open will show up here';
-  else if (!S.account) h = 'Connect a wallet to see your open positions';
-  else h = (S.pf?.rows || []).filter(r => r.L && r.bal > 0n).map(r => chip(r.L.token, r.L, '', fmtUsd(pfCalc(r).valUsd))).join('') || (S.pf?.rows ? 'No open positions' : 'Loading positions…');
-  $('stripItems').html = h;
+/* ---------- simulator: the same rules, run over past prices ---------- */
+function simulate(p, c, o) {
+  const P0 = c[0].close, dt = (c[c.length - 1].time - c[0].time) / (c.length - 1), V = o.V;
+  let { a, b } = edges(P0, o.w), L = liqFor(V, a, b, P0), fees = 0, gas = 0, moves = 0, out = null, inT = 0;
+  const h = amounts(L, a, b, P0), gasQ = moveCostEth() * (S.ethUsd || 2450) / (quoteUsd(p) || 1), rate = feeRate(p) || 0, series = [];
+  for (let i = 0; i < c.length; i++) {
+    const P = c[i].close, t = c[i].time, inR = P >= a && P <= b;
+    if (i && inR) { fees += L * rate * dt * p.L / (p.L + L); inT++; out = null; }
+    else if (i && !inR) { if (out == null) out = t; if (o.auto && t - out >= o.delay * 60) { const n = replace(L, a, b, P, o.w); if (isFinite(n.L) && n.L > 0) { a = n.a; b = n.b; L = n.L; gas += gasQ; moves++; out = null; } } }
+    series.push({ time: t, pos: worthOf(L, a, b, P) + fees - gas, hold: h.x * P + h.y });
+  }
+  const end = series[series.length - 1], days = (c[c.length - 1].time - c[0].time) / 86400 || 1;
+  return { series, days, fees, gas, moves, inRange: inT / (c.length - 1) * 100, pos: end.pos, hold: end.hold, vsHold: (end.pos - end.hold) / V * 100, perDay: (end.pos - end.hold) / V * 100 / days, total: (end.pos - V) / V * 100 };
 }
 
-/* ---------- account ---------- */
-function avatarBg(a) { const h = parseInt(a.slice(2, 8), 16) % 360; return `linear-gradient(135deg,hsl(${h} 70% 60%),hsl(${(h + 70) % 360} 65% 42%))`; }
-function renderAcct() {
-  const box = $('acct');
-  if (!S.account) { box._key = null; box.html = '<button class="btn primary" id="connectBtn">Connect wallet</button>'; return; }
-  const key = S.account + '|' + (S.ethBal ?? '') + '|' + S.unread;
-  if (box._key === key) return; box._key = key;
-  const open = [...box.querySelectorAll('.menu')].find(m => !m.hidden)?.id;
-  box.html = `<button class="bal" id="balBtn" title="Wallet balance">${ic('wallet')}${ic('eth')}${S.ethBal != null ? compact(toNum(S.ethBal, 18), 3) : '—'}<span class="i chev">${ICON.chev}</span></button>
-    <button class="avatar" id="avBtn" title="Profile" style="background:${avatarBg(S.account)}"><b>${S.unread || ''}</b></button>
-    <div class="menu" id="balMenu" hidden></div><div class="menu" id="avMenu" hidden></div>`;
-  if (open) openMenu(open);
-}
-function openMenu(id) {
-  const m = $(id); if (!m) return;
-  const other = $(id === 'balMenu' ? 'avMenu' : 'balMenu'); if (other) other.hidden = true;
-  const eth = S.ethBal != null ? toNum(S.ethBal, 18) : null, ethUsd = eth != null && S.ethUsd ? eth * S.ethUsd : null;
-  if (id === 'balMenu') {
-    const pos = (S.pf?.rows || []).reduce((s, r) => s + (pfCalc(r).valUsd || 0), 0);
-    m.innerHTML = `<div class="who"><span>Total balance</span><b>${ethUsd != null ? fmtUsd(ethUsd + pos) : '—'}</b></div>
-      <div class="kv"><span>ETH</span><b>${eth != null ? compact(eth, 4) : '—'} <span class="muted">${ethUsd != null ? fmtUsd(ethUsd) : ''}</span></b></div>
-      <div class="kv"><span>Open positions</span><b>${S.pf?.rows ? fmtUsd(pos) : '—'}</b></div><hr>
-      <button class="mi" data-cp="${S.account}">${ic('copy')}${short(S.account)}</button>
-      <a href="#portfolio">${ic('chart')}Portfolio</a>
-      <a href="${CFG.explorer}/address/${S.account}" target="_blank" rel="noopener">${ic('ext')}View on explorer</a>`;
-  } else {
-    m.innerHTML = `<a href="#portfolio">${ic('user')}Account</a>
-      <button class="mi" data-act="settings">${ic('gear')}Settings</button>
-      <button class="mi" data-act="notes">${ic('bell')}Notifications<span class="cnt">${S.unread || ''}</span></button>
-      <a href="#track">${ic('users')}Tracked wallets</a>
-      <a href="${CFG.issues}" target="_blank" rel="noopener">${ic('bug')}Report a bug</a><hr>
-      <button class="mi danger" data-act="logout">${ic('logout')}Log out</button>`;
-  }
-  m.hidden = false;
-}
-function closeMenus() { document.querySelectorAll('.menu').forEach(m => { m.hidden = true; }); }
-function openNotes() {
-  S.unread = 0; renderAcct();
-  $('notesBody').innerHTML = S.notes.map(n => `<div class="note"><div>${n.h}</div><span>${fmtAge(n.ts)}</span></div>`).join('') || '<div class="empty">Nothing yet. Alerts from tracked wallets and your confirmed trades land here.</div>';
-  $('notes').hidden = false;
-}
-
-/* ---------- Discover (DexPaprika, optional) ---------- */
-async function loadMarkets() {
-  if (S.markets && Date.now() - S.marketsAt < 30000) return renderMarkets();
-  try {
-    const r = await fetch(`${CFG.dexApi}/pools/search?order_by=volume_usd_24h&sort=desc&limit=60`);
-    if (!r.ok) throw new Error('HTTP ' + r.status);
-    const rows = (await r.json()).results || [];
-    const ids = [...new Set(rows.flatMap(p => (p.tokens || []).map(t => lc(t.id))))].filter(a => isAddr(a) && !S.mkSym.has(a));
-    const syms = await batch(ids.map(a => call(a, SEL.symbol)));
-    ids.forEach((a, i) => S.mkSym.set(a, clean(decStr(syms[i]), 14) || short(a)));
-    S.markets = rows; S.marketsAt = Date.now(); S.mkErr = null;
-    const dex = $('mkDex'), cur = dex.value;
-    dex.innerHTML = '<option value="">All DEXes</option>' + [...new Set(rows.map(p => p.dex_name).filter(Boolean))].map(d => `<option ${d === cur ? 'selected' : ''}>${esc(d)}</option>`).join('');
-  } catch (e) { S.mkErr = e.message; }
-  renderMarkets();
-}
-function renderMarkets() {
-  const tb = $('marketsTbl').tBodies[0];
-  if (!S.markets) { tb.html = `<tr><td colspan="9" class="empty">${S.mkErr ? `Market data is unavailable (${esc(S.mkErr)}). Pulse works without it.` : 'Loading…'}</td></tr>`; return; }
-  const q = $('mkQ').value.trim().toLowerCase(), liq = num($('mkLiq').value) || 0, dex = $('mkDex').value;
-  const rows = S.markets.filter(p => {
-    const names = (p.tokens || []).map(t => S.mkSym.get(lc(t.id)) || '').join(' ').toLowerCase();
-    return (!q || names.includes(q)) && (!liq || p.liquidity_usd >= liq) && (!dex || p.dex_name === dex);
-  });
-  tb.html = rows.map(p => {
-    const ts = (p.tokens || []).map(t => lc(t.id));
-    const main = ts.find(a => a !== CFG.weth && a !== CFG.usdg) || ts[0] || '';
-    return `<tr class="click" data-token="${esc(main)}" data-pool="${esc(p.id)}"><td><b>${ts.map(a => esc(S.mkSym.get(a) || short(a))).join(' / ')}</b></td><td class="muted">${esc(p.dex_name || '')}</td>
-      <td class="r">${fmtUsd(p.price_usd)}</td><td class="r">${fmtPct(p.price_change_percentage_5m)}</td><td class="r">${fmtPct(p.price_change_percentage_1h)}</td><td class="r">${fmtPct(p.price_change_percentage_24h)}</td>
-      <td class="r">${fmtUsd(p.volume_usd_24h)}</td><td class="r">${fmtUsd(p.liquidity_usd)}</td><td class="r">${(p.transactions_24h || 0).toLocaleString('en-US')}</td></tr>`;
-  }).join('') || '<tr><td colspan="9" class="empty">No pools match.</td></tr>';
-}
-
-/* ---------- Trackers ---------- */
-function tokCell(L, token) {
-  return L ? `<span class="av xs">${avatarHtml(L)}</span><b>${esc(L.symbol || short(L.token))}</b> <span class="muted">${esc(L.name)}</span>` : `<span class="muted">${short(token)}</span>`;
-}
-function renderTrack() {
-  $('favTbl').html = [...S.favs].map(t => {
-    const L = S.byToken.get(t);
-    return `<tr class="click" data-token="${t}"><td>${tokCell(L, t)}</td><td class="r">${L ? mcText(L) : '—'}</td><td class="r">${L ? (L.graduated ? 'Migrated' : ((L.progress ?? 0) * 100).toFixed(0) + '%') : '—'}</td><td class="r">${L ? L.n : '—'}</td><td class="r">${starHtml(t)}</td></tr>`;
-  }).join('') || '<tr><td colspan="5" class="empty">Your watchlist is empty. Star a token in Pulse to add it.</td></tr>';
-  $('trackList').html = S.wallets.map(w => `<span class="chip">${esc(w.name || short(w.a))} <span class="muted">${w.name ? short(w.a) : ''}</span><button data-unwatch="${w.a}" title="Remove">✕</button></span>`).join('');
-  $('trackTbl').html = S.wfeed.map(({ w, curve, tr }) => {
-    const L = S.launches.get(curve), p = L ? pairMeta(L.pair) : { sym: '', dec: 18 };
-    return `<tr class="${L ? 'click' : ''}" ${L ? `data-token="${L.token}"` : ''}><td class="muted">${fmtAge(tr.ts)}</td><td>${esc(w.name || short(w.a))}</td><td class="${tr.buy ? 'up' : 'down'}">${tr.buy ? 'Buy' : 'Sell'}</td><td>${tokCell(L, curve)}</td><td class="r">${compact(toNum(tr.q, p.dec), 4)} ${esc(p.sym)}</td></tr>`;
-  }).join('') || `<tr><td colspan="5" class="empty">${S.wallets.length ? 'Waiting for these wallets to trade…' : 'Add a wallet address to follow its buys and sells live.'}</td></tr>`;
-}
-
-/* ---------- Portfolio ---------- */
-async function loadPortfolio() {
-  if (!S.account || !S.ready) return render();
-  S.pf = { loading: true, rows: S.pf?.rows || null }; render();
-  try {
-    const a = '0x' + padA(S.account), f = { fromBlock: hx(Math.max(1, S.head - 9_000_000)), toBlock: hx(S.head) };
-    const [bl, sl] = await batch([['eth_getLogs', [{ ...f, topics: [TOPIC.buy, null, a] }]], ['eth_getLogs', [{ ...f, topics: [TOPIC.sell, a] }]]]);
-    if (!bl || !sl) throw new Error('the RPC refused the history lookup');
-    const m = new Map(), get = c => { c = lc(c); if (!m.has(c)) m.set(c, { curve: c, inQ: 0n, outQ: 0n, last: 0 }); return m.get(c); };
-    for (const l of bl) { if (l.topics[0] !== TOPIC.buy) continue; const e = get(l.address); e.inQ += W(l.data, 0); e.last = Math.max(e.last, Number(l.blockNumber)); }
-    for (const l of sl) { if (l.topics[0] !== TOPIC.sell) continue; const e = get(l.address); e.outQ += W(l.data, 1); e.last = Math.max(e.last, Number(l.blockNumber)); }
-    const rows = [...m.values()].sort((x, y) => y.last - x.last).slice(0, 40);
-    for (const r of rows) r.L = await resolveCurve(r.curve);
-    const known = rows.filter(r => r.L);
-    await refreshStates(known.map(r => r.L));
-    const bals = await batch(known.map(r => call(r.L.token, SEL.balanceOf + padA(S.account))));
-    known.forEach((r, i) => { r.bal = bals[i] ? W(bals[i], 0) : null; });
-    S.pf = { rows };
-  } catch (e) { S.pf = { error: e.message }; }
-  refreshEth(); render();
-}
-function pfCalc(r) {
-  const L = r.L; if (!L) return {};
-  const p = pairMeta(L.pair), u = pairUsd(p), inQ = toNum(r.inQ, p.dec), outQ = toNum(r.outQ, p.dec);
-  const valQ = r.bal != null && L.mcapQ != null ? toNum(r.bal, 18) * L.mcapQ / CFG.supply : null;
-  const pnlQ = valQ != null ? outQ + valQ - inQ : null, k = u ?? null;
-  return { p, inUsd: k != null ? inQ * k : null, outUsd: k != null ? outQ * k : null, valUsd: k != null && valQ != null ? valQ * k : null, pnlUsd: k != null && pnlQ != null ? pnlQ * k : null, pnlPct: inQ > 0 && pnlQ != null ? pnlQ / inQ * 100 : null };
-}
-function renderPortfolio() {
-  const tb = $('pfTbl'), pf = S.pf, eth = S.ethBal != null ? toNum(S.ethBal, 18) : null;
-  let val = 0, inv = 0, pnl = 0;
-  const rows = (pf?.rows || []).map(r => ({ r, c: pfCalc(r) }));
-  for (const { c } of rows) { val += c.valUsd || 0; inv += c.inUsd || 0; pnl += c.pnlUsd || 0; }
-  $('pfKpis').html = `<div class="kpi"><small>ETH balance</small><b>${eth != null ? compact(eth, 4) : '—'}</b><span>${eth != null && S.ethUsd ? fmtUsd(eth * S.ethUsd) : ''}</span></div>
-    <div class="kpi"><small>Positions value</small><b>${S.account ? fmtUsd(val) : '—'}</b></div>
-    <div class="kpi"><small>Total bought</small><b>${S.account ? fmtUsd(inv) : '—'}</b></div>
-    <div class="kpi"><small>Total PnL</small><b class="${pnl >= 0 ? 'up' : 'down'}">${S.account ? (pnl >= 0 ? '+' : '') + fmtUsd(pnl) : '—'}</b></div>`;
-  if (!S.account) { tb.html = '<tr><td colspan="7" class="empty">Connect a wallet to see your positions.</td></tr>'; return; }
-  if (pf?.error) { tb.html = `<tr><td colspan="7" class="empty">Could not load positions: ${esc(pf.error)}</td></tr>`; return; }
-  if (!pf?.rows) { tb.html = '<tr><td colspan="7" class="empty">Reading your trades from the chain…</td></tr>'; return; }
-  tb.html = rows.sort((a, b) => (b.c.valUsd || 0) - (a.c.valUsd || 0)).map(({ r, c }) => {
-    const L = r.L;
-    if (!L) return `<tr><td class="muted">Curve ${short(r.curve)} (older Pons version)</td><td colspan="6"></td></tr>`;
-    return `<tr class="click" data-token="${L.token}"><td>${tokCell(L)} ${L.graduated || (L.progress ?? 0) >= 1 ? '<span class="tag" title="Valued at the last bonding-curve price">Migrated</span>' : ''}</td>
-      <td class="r">${r.bal != null ? compact(toNum(r.bal, 18)) : '—'}</td><td class="r">${fmtUsd(c.valUsd)}</td><td class="r">${fmtUsd(c.inUsd)}</td><td class="r">${fmtUsd(c.outUsd)}</td>
-      <td class="r ${c.pnlUsd >= 0 ? 'up' : 'down'}">${c.pnlUsd != null ? (c.pnlUsd >= 0 ? '+' : '') + fmtUsd(c.pnlUsd) : '—'} ${c.pnlPct != null ? `<span class="muted">${c.pnlPct >= 0 ? '+' : ''}${c.pnlPct.toFixed(0)}%</span>` : ''}</td>
-      <td class="r"><span class="tag">Trade</span></td></tr>`;
-  }).join('') || '<tr><td colspan="7" class="empty">No Pons curve trades found for this wallet in roughly the last 10 days.</td></tr>';
-}
-
-/* ---------- token view ---------- */
-const IVS = [[1, '1s'], [15, '15s'], [60, '1m'], [300, '5m'], [900, '15m'], [3600, '1h']];
-let chart = null, series = null, volSeries = null, athLine = null, lastBars = [];
-function ensureChart() {
-  if (chart || !window.LightweightCharts) return;
-  chart = LightweightCharts.createChart($('chart'), {
-    autoSize: true, layout: { background: { color: 'transparent' }, textColor: '#70748a', fontFamily: 'Inter, sans-serif', fontSize: 11 },
-    grid: { vertLines: { color: '#111218' }, horzLines: { color: '#111218' } },
-    crosshair: { mode: 0, vertLine: { color: '#3a3d4d', labelBackgroundColor: '#22242d' }, horzLine: { color: '#3a3d4d', labelBackgroundColor: '#22242d' } },
-    timeScale: { timeVisible: true, secondsVisible: true, borderColor: '#1c1e26', rightOffset: 6 }, rightPriceScale: { borderColor: '#1c1e26', scaleMargins: { top: 0.1, bottom: 0.22 } },
-  });
-  series = chart.addCandlestickSeries({ upColor: '#2ebd85', downColor: '#f6465d', borderVisible: false, wickUpColor: '#2ebd85', wickDownColor: '#f6465d', priceFormat: { type: 'custom', minMove: 1e-12, formatter: v => compact(v) } });
-  volSeries = chart.addHistogramSeries({ priceFormat: { type: 'volume' }, priceScaleId: 'vol', lastValueVisible: false, priceLineVisible: false });
-  chart.priceScale('vol').applyOptions({ scaleMargins: { top: 0.86, bottom: 0 } });
-  chart.subscribeCrosshairMove(p => { const b = p && p.time != null && p.seriesData ? p.seriesData.get(series) : null; legend(b || lastBars[lastBars.length - 1]); });
-}
-function candles(pts, iv) {                    // pts: sorted [{ts, v, vol}]
-  const out = []; let c = null;
-  for (const p of pts) {
-    if (p.v == null || !Number.isFinite(p.v) || p.v <= 0) continue;
-    const t = Math.floor(p.ts / iv) * iv;
-    if (!c || t > c.time) { c = { time: t, open: c ? c.close : p.v, high: p.v, low: p.v, close: p.v, vol: 0 }; c.high = Math.max(c.open, p.v); c.low = Math.min(c.open, p.v); out.push(c); }
-    else { c.high = Math.max(c.high, p.v); c.low = Math.min(c.low, p.v); c.close = p.v; }
-    c.vol += p.vol || 0;
-  }
-  return out;
-}
-function unitOf(tk) {                          // what the chart plots: market cap or price, in USD or in the quote asset
-  const p = pairMeta(tk.L.pair), u = pairUsd(p), usd = tk.unit === 'usd' && u != null;
-  return { p, usd, k: (tk.mode === 'mc' ? CFG.supply : 1) * (usd ? u : 1), kv: usd ? u : 1, label: usd ? 'USD' : p.sym };
-}
-function legend(b) {
-  const tk = S.tk, el = $('legend'); if (!tk || !el) return;
-  const o = tk.L || tk.ext || {}, iv = IVS.find(x => x[0] === tk.iv)?.[1] || '';
-  if (!b) { el.html = `<b>${esc(o.symbol || '')}</b>`; return; }
-  const up = b.close >= b.open, pc = b.open ? (b.close - b.open) / b.open * 100 : 0, c = up ? 'up' : 'down';
-  el.html = `<b>${esc(o.symbol || '')}</b> · ${iv} · ${tk.L ? (tk.mode === 'mc' ? 'Market cap' : 'Price') + ' ' + unitOf(tk).label : 'Price USD'} &nbsp; O <span class="${c}">${compact(b.open)}</span> H <span class="${c}">${compact(b.high)}</span> L <span class="${c}">${compact(b.low)}</span> C <span class="${c}">${compact(b.close)}</span> <span class="${c}">${pc >= 0 ? '+' : ''}${pc.toFixed(2)}%</span>`;
-}
-function renderCbar() {
-  const tk = S.tk; if (!tk) return;
-  const b = (attr, val, label, on) => `<button ${attr}="${val}" class="${on ? 'on' : ''}">${label}</button>`;
-  const p = tk.L ? pairMeta(tk.L.pair) : null;
-  $('cbar').html = IVS.map(([s, l]) => b('data-iv', s, l, s === tk.iv)).join('') + '<span class="dv"></span>' +
-    (p ? b('data-unit', 'usd', 'USD', tk.unit === 'usd') + b('data-unit', 'quote', esc(p.sym), tk.unit === 'quote') + '<span class="dv"></span>' +
-      b('data-mode', 'mc', 'MarketCap', tk.mode === 'mc') + b('data-mode', 'price', 'Price', tk.mode === 'price') + '<span class="dv"></span>' : '') +
-    b('data-log', '1', 'Log', tk.log) + '<span class="spacer"></span><span class="muted">Lightweight Charts™ by TradingView</span>';
-}
-function drawChart() {
-  const tk = S.tk; if (!tk) return; ensureChart(); if (!series) { $('chartNote').textContent = 'Chart unavailable.'; return; }
-  let bars = [], marks = [];
-  if (tk.L) {
-    const L = tk.L, u = unitOf(tk), tr = L.trades.slice().sort((a, b) => a.bn - b.bn);
-    bars = candles(tr.map(x => { const t = toNum(x.t, 18), q = toNum(x.q, u.p.dec); return { ts: x.ts, v: t ? q / t * u.k : null, vol: q * u.kv }; }), tk.iv);
-    for (const x of tr) {
-      const tag = x.trader === L.deployer ? 'D' : x.trader === S.account ? '' : S.wallets.some(w => w.a === x.trader) ? 'T' : null;
-      if (tag == null) continue;
-      marks.push({ time: Math.floor(x.ts / tk.iv) * tk.iv, position: x.buy ? 'belowBar' : 'aboveBar', color: x.buy ? '#2ebd85' : '#f6465d', shape: x.buy ? 'arrowUp' : 'arrowDown', text: tag + (x.buy ? 'B' : 'S') });
-    }
-  } else if (tk.ohlc) bars = tk.ohlc;
-  lastBars = bars;
-  series.setData(bars.map(b => ({ time: b.time, open: b.open, high: b.high, low: b.low, close: b.close })));
-  volSeries.setData(bars.map(b => ({ time: b.time, value: b.vol || 0, color: b.close >= b.open ? 'rgba(46,189,133,.4)' : 'rgba(246,70,93,.4)' })));
-  series.setMarkers(marks.slice(-150));
-  if (athLine) { series.removePriceLine(athLine); athLine = null; }
-  if (bars.length) { tk.ath = Math.max(...bars.map(b => b.high)); athLine = series.createPriceLine({ price: tk.ath, color: '#7c8cff', lineWidth: 1, lineStyle: 1, axisLabelVisible: true, title: 'ATH' }); }
-  chart.priceScale('right').applyOptions({ mode: tk.log ? 1 : 0 });
-  if (tk.fit !== bars.length > 0) { chart.timeScale().fitContent(); tk.fit = bars.length > 0; }
-  legend(bars[bars.length - 1]);
-  $('chartNote').textContent = bars.length ? '' : (tk.loading ? 'Loading history…' : 'No trades to plot yet.');
-}
-async function openToken(addr) {
-  addr = lc(addr);
-  const tk = S.tk = { token: addr, L: S.byToken.get(addr) || null, iv: 15, unit: 'usd', mode: 'mc', log: false, btab: 'trades', tf: {}, tab: 'buy', loading: true, params: null, pool: S.pendingPool || null };
-  S.pendingPool = null;
-  S.recent = [{ t: addr, s: tk.L?.symbol || '' }, ...S.recent.filter(r => r.t !== addr)].slice(0, 12); store('m98recent', S.recent);
-  $('tkHead')._k = null; $('tkHead').innerHTML = `<div class="av sm"></div><div class="ttl">${short(addr)}</div>`;
-  $('tkTrades').html = '<tr><td colspan="6" class="empty">Loading…</td></tr>';
-  renderCbar(); renderPanels(); drawChart();
-  if (!S.ready) return;
-  try {
-    if (!tk.L) tk.L = await resolveToken(addr);
-    if (S.tk !== tk) return;
-    if (tk.L) {
-      const L = tk.L, f = { address: L.curve, topics: [[TOPIC.buy, TOPIC.sell]], toBlock: hx(S.head) };
-      let logs;
-      try { logs = await rpc('eth_getLogs', [{ ...f, fromBlock: hx(L.block) }]); }
-      catch { logs = await rpc('eth_getLogs', [{ ...f, fromBlock: hx(S.head - Math.floor(S.rate * 1800)) }]); }
-      const seen = new Set(L.trades.map(t => t.k));
-      for (const l of logs) { const tr = parseTrade(l); if (!seen.has(tr.k)) L.trades.push(tr); }
-      L.trades.sort((a, b) => a.bn - b.bn);
-      L.n = L.nb = L.ns = 0; L.volRaw = 0n; L.traders = new Set(); L.trades.forEach(t => count(L, t));
-      if (L.old && L.trades.length) L.ts = L.trades[0].ts;
-      await refreshStates(); await loadParams();
-    } else await loadPoolMode(tk);
-  } catch (e) { toast('Could not load this token: ' + esc(e.message), true); }
-  if (S.tk !== tk) return;
-  tk.loading = false; renderCbar(); renderPanels(); drawChart(); renderToken();
-}
-async function loadPoolMode(tk) {               // non-Pons token: on-chain name + DexPaprika candles when available
-  const [n, s] = await batch([call(tk.token, SEL.name), call(tk.token, SEL.symbol)]);
-  tk.ext = { name: clean(decStr(n)), symbol: clean(decStr(s), 16) };
-  try {
-    let pool = tk.pool;
-    if (!pool) { const j = await (await fetch(`${CFG.dexApi}/tokens/${tk.token}/pools?limit=1&order_by=volume_usd&sort=desc`)).json(); pool = j.pools?.[0]?.id; }
-    if (pool) {
-      const j = await (await fetch(`${CFG.dexApi}/pools/${pool}/ohlcv?start=-24h&interval=5m&limit=288`)).json();
-      tk.ohlc = (Array.isArray(j) ? j : []).map(c => ({ time: Math.floor(Date.parse(c.time_open) / 1000), open: +c.open, high: +c.high, low: +c.low, close: +c.close, vol: +c.volume || 0 })).filter(c => c.time && c.close > 0).sort((a, b) => a.time - b.time);
-    }
-  } catch { }
-}
-async function loadParams() {
-  const tk = S.tk, L = tk?.L; if (!L) return;
-  const p = pairMeta(L.pair), who = S.account || ZERO;
-  const calls = [call(L.curve, SEL.feeBps), call(L.curve, SEL.creatorTaxBps), call(L.curve, SEL.sellableTokens), call(L.curve, SEL.snipe + padA(who))];
-  if (S.account) {
-    calls.push(['eth_getBalance', [S.account, 'latest']], call(L.token, SEL.balanceOf + padA(S.account)));
-    if (!p.native) calls.push(call(L.pair, SEL.balanceOf + padA(S.account)));
-  }
-  const r = await batch(calls);
-  if (S.tk !== tk) return;
-  tk.params = { fee: r[0] ? W(r[0], 0) : 100n, tax: r[1] ? W(r[1], 0) : 0n, sellable: r[2] ? W(r[2], 0) : null, snipe: r[3] ? W(r[3], 0) : 0n, known: !!r[0] };
-  if (S.account) { S.ethBal = r[4] ? BigInt(r[4]) : S.ethBal; tk.tokBal = r[5] ? W(r[5], 0) : null; tk.pairBal = p.native ? S.ethBal : (r[6] ? W(r[6], 0) : null); renderAcct(); }
-  else { tk.tokBal = tk.pairBal = null; }
-  updateQuote(); renderSide();
-}
-function agg(L) {                              // per-wallet totals from curve trades (transfers between wallets are not seen)
-  const key = L.trades.length + ':' + L.mcapQ;
-  if (L._agg && L._aggKey === key) return L._agg;
-  const p = pairMeta(L.pair), m = new Map(), px = L.mcapQ != null ? L.mcapQ / CFG.supply : 0;
-  for (const tr of L.trades) {
-    let e = m.get(tr.trader); if (!e) m.set(tr.trader, e = { a: tr.trader, b: 0, s: 0, tok: 0, n: 0 });
-    const q = toNum(tr.q, p.dec), t = toNum(tr.t, 18); e.n++;
-    if (tr.buy) { e.b += q; e.tok += t; } else { e.s += q; e.tok -= t; }
-  }
-  const rows = [...m.values()]; for (const e of rows) { e.tok = Math.max(0, e.tok); e.val = e.tok * px; e.pnl = e.s + e.val - e.b; }
-  L._aggKey = key; return (L._agg = rows);
-}
-function whoHtml(L, a) {
-  const w = S.wallets.find(x => x.a === a);
-  const tag = a === S.account ? '<span class="tg acc">YOU</span>' : a === L.deployer ? '<span class="tg down">DEV</span>' : w ? `<span class="tg">${esc(w.name || 'TRACKED')}</span>` : '';
-  return `${tag}<a href="${CFG.explorer}/address/${a}" target="_blank" rel="noopener">${short(a)}</a>`;
-}
-function renderSide() {                        // 5m activity + your stats + token info tiles
-  const tk = S.tk, L = tk?.L; if (!L) { $('volBox').html = ''; $('posPanel').hidden = true; return; }
-  const p = pairMeta(L.pair), u = pairUsd(p), money = q => u != null ? fmtUsd(q * u) : compact(q, 3) + ' ' + esc(p.sym);
-  const now = Date.now() / 1000, rec = L.trades.filter(t => t.ts > now - 300);
-  let bq = 0, sq = 0, bn = 0, sn = 0; for (const t of rec) { const q = toNum(t.q, p.dec); t.buy ? (bq += q, bn++) : (sq += q, sn++); }
-  $('volBox').html = `<div><small>5m Vol</small><b>${money(bq + sq)}</b></div><div><small>Buys</small><b class="up">${bn} / ${money(bq)}</b></div><div><small>Sells</small><b class="down">${sn} / ${money(sq)}</b></div><div><small>Net Vol.</small><b class="${bq - sq >= 0 ? 'up' : 'down'}">${bq - sq < 0 ? '-' : ''}${money(Math.abs(bq - sq))}</b></div>`;
-  const el = $('posPanel');
-  if (!S.account) { el.hidden = true; return; }
-  const me = agg(L).find(e => e.a === S.account) || { b: 0, s: 0 }, hold = tk.tokBal != null && L.mcapQ != null ? toNum(tk.tokBal, 18) * L.mcapQ / CFG.supply : 0, pnl = me.s + hold - me.b;
-  el.hidden = false;
-  el.html = `<div class="four"><div><small>Bought</small><b class="up">${money(me.b)}</b></div><div><small>Sold</small><b class="down">${money(me.s)}</b></div><div><small>Holding</small><b>${money(hold)}</b></div><div><small>PnL</small><b class="${pnl >= 0 ? 'up' : 'down'}">${pnl >= 0 ? '+' : '-'}${money(Math.abs(pnl))}${me.b > 0 ? ` (${(pnl / me.b * 100).toFixed(0)}%)` : ''}</b></div></div>`;
-}
-function renderToken() {
-  const tk = S.tk, L = tk.L, o = L || tk.ext || {};
-  const head = $('tkHead'), key = tk.token + (o.symbol || '') + '|' + (o.logo || '') + S.favs.has(tk.token) + JSON.stringify(L?.links || 0);
-  if (head._k !== key) {
-    head._k = key;
-    if (o.symbol) { const r = S.recent.find(x => x.t === tk.token); if (r && r.s !== o.symbol) { r.s = o.symbol; store('m98recent', S.recent); } }
-    head.innerHTML = `<div class="av sm">${avatarHtml(o)}</div><div><div class="ttl">${esc(o.symbol || short(tk.token))} <span class="muted">${esc(o.name || '')}</span><button class="cp" data-cp="${tk.token}" title="Copy address">${ic('copy')}</button>${starHtml(tk.token)}</div>
-      <div class="m2"><span class="age" id="tkAge"></span>${L ? linksHtml(L) : ''}<a href="${CFG.explorer}/token/${tk.token}" target="_blank" rel="noopener" title="Explorer">${ic('ext')}</a><span class="muted">${short(tk.token)}</span></div></div>
-      <div class="big" id="tkBig"></div><div class="stats" id="tkStats"></div>`;
-  }
-  const st = $('tkStats'); if (!st) return;
-  if (!L) { st.html = ''; $('tkBig').html = ''; $('btabs').html = ''; if (!tk.loading) $('tkTrades').html = '<tr><td class="empty">Live trades are available for tokens on a Pons bonding curve.</td></tr>'; return; }
-  const p = pairMeta(L.pair), u = pairUsd(p), mc = mcOf(L), pr = L.progress ?? 0, money = q => u != null ? fmtUsd(q * u) : compact(q, 3) + ' ' + esc(p.sym);
-  $('tkAge').textContent = fmtAge(L.ts); $('tkBig').html = mcText(L);
-  const S1 = (l, v, c = '') => `<div class="stat"><small>${l}</small><b class="${c}">${v}</b></div>`;
-  st.html = S1('Price', mc != null ? '$' + compact(mc / CFG.supply) : L.mcapQ != null ? compact(L.mcapQ / CFG.supply) + ' ' + esc(p.sym) : '—') +
-    S1('Raised', L.real != null ? compact(toNum(L.real, p.dec), 3) + ' ' + esc(p.sym) : '—') + S1('Supply', '1B') +
-    S1('B.Curve', L.graduated ? 'Migrated' : (pr * 100).toFixed(2) + '%', 'up') + S1('Tax', L.tax != null ? L.tax + '%' : '—') +
-    S1('Volume', volText(L)) + S1('Dev H.', L.devPct != null ? L.devPct.toFixed(2) + '%' : '—', L.devPct > 20 ? 'down' : '') + S1('Traders', L.traders.size);
-  const rows = agg(L), holders = rows.filter(e => e.tok > 0);
-  const tab = (k, l) => `<button data-btab="${k}" class="${tk.btab === k ? 'on' : ''}">${l}</button>`, flt = (k, l) => `<button data-tf="${k}" class="${tk.tf[k] ? 'on' : ''}">${l}</button>`;
-  $('btabs').html = tab('trades', 'Trades') + tab('holders', `Holders (${holders.length})`) + tab('top', 'Top Traders') + '<span class="spacer"></span>' + (tk.btab === 'trades' ? flt('mine', 'Mine') + flt('tracked', 'Tracked') + flt('dev', 'Dev') : '<span class="muted">Estimated from curve trades</span>');
-  let th, body;
-  if (tk.btab === 'trades') {
-    const f = tk.tf, any = f.mine || f.tracked || f.dev;
-    const list = L.trades.filter(t => !any || (f.mine && t.trader === S.account) || (f.dev && t.trader === L.deployer) || (f.tracked && S.wallets.some(w => w.a === t.trader))).slice(-100).reverse();
-    th = '<tr><th>Age</th><th>Type</th><th class="r">MC</th><th class="r">Amount</th><th class="r">Total</th><th class="r">Trader</th><th></th></tr>';
-    body = list.map(tr => `<tr><td class="muted">${fmtAge(tr.ts)}</td><td class="${tr.buy ? 'up' : 'down'}">${tr.buy ? 'Buy' : 'Sell'}</td><td class="r">${u != null ? fmtUsd(tradeMc(L, tr)) : compact(tradeMc(L, tr))}</td>
-      <td class="r">${compact(toNum(tr.t, 18))}</td><td class="r ${tr.buy ? 'up' : 'down'}">${money(toNum(tr.q, p.dec))}</td><td class="r">${whoHtml(L, tr.trader)}</td>
-      <td class="r"><a href="${CFG.explorer}/tx/${esc(tr.tx)}" target="_blank" rel="noopener" class="muted" title="Transaction">${ic('ext')}</a></td></tr>`).join('') || `<tr><td colspan="7" class="empty">${tk.loading ? 'Loading…' : 'No trades.'}</td></tr>`;
-  } else if (tk.btab === 'holders') {
-    th = '<tr><th>#</th><th>Wallet</th><th class="r">Tokens</th><th class="r">% Supply</th><th class="r">Value</th><th class="r">Bought</th><th class="r">Sold</th></tr>';
-    body = holders.sort((a, b) => b.tok - a.tok).slice(0, 100).map((e, i) => `<tr><td class="muted">${i + 1}</td><td>${whoHtml(L, e.a)}</td><td class="r">${compact(e.tok)}</td><td class="r">${(e.tok / CFG.supply * 100).toFixed(2)}%</td><td class="r">${money(e.val)}</td><td class="r up">${money(e.b)}</td><td class="r down">${money(e.s)}</td></tr>`).join('') || '<tr><td colspan="7" class="empty">No holders yet.</td></tr>';
-  } else {
-    th = '<tr><th>#</th><th>Wallet</th><th class="r">Bought</th><th class="r">Sold</th><th class="r">Holding</th><th class="r">PnL</th><th class="r">Txns</th></tr>';
-    body = rows.slice().sort((a, b) => b.pnl - a.pnl).slice(0, 100).map((e, i) => `<tr><td class="muted">${i + 1}</td><td>${whoHtml(L, e.a)}</td><td class="r up">${money(e.b)}</td><td class="r down">${money(e.s)}</td><td class="r">${money(e.val)}</td><td class="r ${e.pnl >= 0 ? 'up' : 'down'}">${e.pnl >= 0 ? '+' : '-'}${money(Math.abs(e.pnl))}</td><td class="r">${e.n}</td></tr>`).join('') || '<tr><td colspan="7" class="empty">No traders yet.</td></tr>';
-  }
-  $('tkTh').html = th; $('tkTrades').html = body;
-  renderSide();
-  if (tk.redraw) { tk.redraw = false; drawChart(); updateQuote(); }
-}
-function renderPanels() {
-  const tk = S.tk, L = tk.L, tp = $('tradePanel'), ip = $('infoPanel');
-  if (!L) {
-    tp.innerHTML = `<h4>Trade</h4><p class="desc">${tk.loading ? 'Loading…' : 'This token is not a known Pons v2 launch, so direct trading is not wired up for it yet (Uniswap pools).'}</p>`;
-    ip.innerHTML = `<h4>Token Info</h4><div class="kv"><span>Token</span><b><a href="${CFG.explorer}/token/${tk.token}" target="_blank" rel="noopener">${short(tk.token)}</a></b></div>`;
-    renderSide(); return;
-  }
-  const p = pairMeta(L.pair), done = L.graduated || (L.progress ?? 0) >= 1, buy = tk.tab === 'buy', cfg = S.presets[S.preset][buy ? 'buy' : 'sell'];
-  const prow = `<div class="prow">${[0, 1, 2].map(i => `<button data-preset="${i}" class="${i === S.preset ? 'on' : ''}">PRESET ${i + 1}</button>`).join('')}<button class="icb" data-act="tset" title="Trading settings">${ic('sliders')}</button></div>`;
-  if (done) tp.innerHTML = `<h4>Trade</h4><p class="desc">The bonding curve is complete: this token now trades in a Uniswap v4 pool. Execution on migrated pools is not wired into this terminal yet.</p><a class="btn block" href="https://ponsfamily.com/" target="_blank" rel="noopener">Open Pons</a>`;
-  else {
-    const unit = buy ? p.sym : (L.symbol || 'TOKEN'), keep = $('amtIn')?.value || '';
-    const presets = buy ? (p.native ? ['0.01', '0.05', '0.1', '0.5'] : ['10', '50', '100', '500']).map(v => `<button data-amt="${v}">${v}</button>`).join('') : [25, 50, 75, 100].map(v => `<button data-pct="${v}">${v}%</button>`).join('');
-    tp.innerHTML = `<div class="tabs"><button data-tab="buy" class="buy ${buy ? 'on' : ''}">Buy</button><button data-tab="sell" class="sell ${buy ? '' : 'on'}">Sell</button></div>
-      <div class="amtbox"><div class="amt"><small>AMOUNT</small><input id="amtIn" inputmode="decimal" placeholder="0.0" autocomplete="off" value="${tk.keepAmt ? esc(keep) : ''}"><span>${p.native && buy ? ic('eth') : esc(unit)}</span></div><div class="presets">${presets}</div></div>
-      <div class="sum"><span title="Slippage">${ic('pct')}${esc(cfg.slip)}%</span><span title="Gas price">${ic('gas')}${cfg.gasMode === 'custom' && cfg.gas ? esc(cfg.gas) + ' gwei' : 'Auto'}</span>${buy ? `<span title="Max creator tax">Max tax ${cfg.maxTax !== '' ? esc(cfg.maxTax) + '%' : 'Off'}</span>` : ''}<button class="icb" data-act="tset" title="Trading settings">${ic('sliders')}</button></div>
-      <div id="quoteBox"></div>
-      <button class="btn block ${buy ? 'buy' : 'sell'}" id="execBtn">${buy ? 'Buy' : 'Sell'}</button>
-      <p class="warn" id="tradeWarn"></p>${prow}`;
-    tk.keepAmt = false; updateQuote();
-  }
-  const links = Object.entries(L.links || {}).filter(([, u]) => u).map(([k, u]) => `<a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${k}</a>`).join(' · ');
-  const tile = (v, l, c = '') => `<div class="tile"><b class="${c}">${v}</b><small>${l}</small></div>`, prm = tk.params;
-  ip.innerHTML = `<h4>Token Info</h4><div class="tiles">${tile(L.tax != null ? L.tax + '%' : '—', 'Creator tax', L.tax > 5 ? 'down' : 'up')}${tile(L.devPct != null ? L.devPct.toFixed(2) + '%' : '—', 'Dev H.', L.devPct > 20 ? 'down' : 'up')}${tile(prm ? (Number(prm.snipe) / 100).toFixed(1) + '%' : '—', 'Snipe tax now', prm && prm.snipe > 0n ? 'down' : 'up')}
-      ${tile(prm ? (Number(prm.fee) / 100).toFixed(2) + '%' : '—', 'Protocol fee')}${tile(L.traders.size, 'Traders')}${tile(`<span class="up">${L.nb}</span> / <span class="down">${L.ns}</span>`, 'Buys / Sells')}</div>
-    ${L.desc ? `<p class="desc">${esc(L.desc)}</p>` : ''}
-    <div class="kv"><span>Token</span><b><a href="${CFG.explorer}/token/${L.token}" target="_blank" rel="noopener">${short(L.token)}</a></b></div>
-    <div class="kv"><span>Curve</span><b><a href="${CFG.explorer}/address/${L.curve}" target="_blank" rel="noopener">${short(L.curve)}</a></b></div>
-    <div class="kv"><span>Creator</span><b><a href="${CFG.explorer}/address/${L.deployer}" target="_blank" rel="noopener">${short(L.deployer)}</a></b></div>
-    <div class="kv"><span>Quote asset</span><b>${esc(p.sym)}</b></div>${links ? `<div class="kv"><span>Links</span><b>${links}</b></div>` : ''}`;
-  renderSide();
-}
-
-/* ---------- trading settings ---------- */
-const TS = { pre: 0, side: 'buy' };
-function openTset(pre) {
-  if (pre != null) TS.pre = pre;
-  const c = S.presets[TS.pre][TS.side], buy = TS.side === 'buy', seg = (attr, val, label, on, cls = '') => `<button ${attr}="${val}" class="${on ? 'on ' + cls : ''}">${label}</button>`;
-  $('tsPre').innerHTML = [0, 1, 2].map(i => seg('data-tsp', i, 'PRESET ' + (i + 1), i === TS.pre)).join('');
-  $('tsSide').innerHTML = seg('data-tss', 'buy', 'Buy settings', buy, 'buy') + seg('data-tss', 'sell', 'Sell settings', !buy, 'sell');
-  const box = (k, unit, label, ph, tip) => `<div class="tbox" title="${tip}"><div><input data-ts="${k}" inputmode="decimal" placeholder="${ph}" value="${esc(c[k])}"><span>${unit}</span></div><small>${label}</small></div>`;
-  $('tsBody').innerHTML = `<div class="trow"><label>Gas</label><div class="seg2">${seg('data-gm', 'auto', 'Auto', c.gasMode !== 'custom')}${seg('data-gm', 'custom', 'Custom', c.gasMode === 'custom')}</div></div>
-    <div class="trow"><label>Gas Amount</label><div class="tin"><span>GWEI</span><input data-ts="gas" inputmode="decimal" ${c.gasMode !== 'custom' ? 'disabled' : ''} placeholder="${S.gas != null ? compact(S.gas, 3) : '0.0'}" value="${c.gasMode === 'custom' ? esc(c.gas) : ''}"><em>${S.gas != null ? 'now ' + compact(S.gas, 3) : ''}</em></div></div>
-    <div class="trow"><label title="The order is refused when the network gas price is above this">Max Auto Gas</label><div class="tin"><span>MAX GWEI</span><input data-ts="maxGas" inputmode="decimal" placeholder="Off" value="${esc(c.maxGas)}"></div></div>
-    <div class="tgrid">${box('slip', '%', 'SLIPPAGE', '5', 'Maximum price movement you accept')}${buy ? box('maxTax', '%', 'MAX TAX', 'Off', 'Refuse the buy when the creator tax is above this') + box('maxSnipe', '%', 'MAX SNIPE TAX', 'Off', 'Refuse the buy while the anti-snipe tax is above this') : ''}</div>`;
-  $('tset').hidden = false;
-}
-function tsApply() { savePrefs(); ctlState(); if (S.tk?.L && !$('view-token').hidden) { S.tk.keepAmt = true; renderPanels(); } render(); }
-
-/* ---------- quoting & execution ---------- */
-function quote(L, prm, buy, amt, slipPct) {    // reproduces the curve's constant-product pricing, fees included
-  if (L.qR == null || !prm || amt <= 0n) return null;
-  const slip = BigInt(Math.round(slipPct * 100));
-  if (buy) {
-    const fees = prm.fee + prm.tax + prm.snipe > 9900n ? 9900n : prm.fee + prm.tax + prm.snipe;
-    const net = amt * (10000n - fees) / 10000n;
-    let out = L.tR * net / (L.qR + net), partial = false;
-    if (prm.sellable != null && out > prm.sellable) { out = prm.sellable; partial = true; }
-    return { out, min: out * (10000n - slip) / 10000n, fees, partial, impact: Number(net * 10000n / (L.qR + net)) / 100 };
-  }
-  const gross = L.qR * amt / (L.tR + amt), fees = prm.fee + prm.tax;
-  const out = gross * (10000n - fees) / 10000n;
-  return { out, min: out * (10000n - slip) / 10000n, fees, impact: Number(amt * 10000n / (L.tR + amt)) / 100 };
-}
-function updateQuote() {
-  const tk = S.tk, L = tk?.L, box = $('quoteBox'); if (!L || !box) return;
-  const p = pairMeta(L.pair), buy = tk.tab === 'buy', amt = parseUnits($('amtIn').value, buy ? p.dec : 18), slip = num(S.presets[S.preset][buy ? 'buy' : 'sell'].slip) || 5;
-  const q = quote(L, tk.params, buy, amt, slip), sym = esc(L.symbol || 'TOKEN'), bal = buy ? tk.pairBal : tk.tokBal;
-  let h = S.account ? `<div class="kv"><span>Balance</span><b>${bal != null ? compact(toNum(bal, buy ? p.dec : 18), 4) : '—'} ${buy ? esc(p.sym) : sym}</b></div>` : '';
-  if (q) {
-    h += `<div class="kv"><span>You receive ≈</span><b>${compact(toNum(q.out, buy ? 18 : p.dec), 4)} ${buy ? sym : esc(p.sym)}</b></div>
-      <div class="kv"><span>Minimum received</span><b>${compact(toNum(q.min, buy ? 18 : p.dec), 4)}</b></div>
-      <div class="kv"><span>Fees and taxes</span><b>${(Number(q.fees) / 100).toFixed(2)}%</b></div>
-      <div class="kv"><span>Price impact</span><b class="${q.impact > 5 ? 'down' : ''}">${q.impact.toFixed(2)}%</b></div>`;
-  }
-  box.html = h;
-  let w = '';
-  if (q?.partial) w = 'This buy is larger than what is left on the curve: it will fill partially and the rest is refunded.';
-  else if (tk.params && tk.params.snipe > 0n && buy) w = `Anti-snipe tax is active: ${(Number(tk.params.snipe) / 100).toFixed(1)}% on this buy.`;
-  else if (bal != null && amt > bal) w = 'Insufficient balance.';
-  $('tradeWarn').textContent = w;
-  $('execBtn').textContent = !S.account ? 'Connect wallet' : buy ? `Buy ${L.symbol || ''}` : `Sell ${L.symbol || ''}`;
-}
-function setAccount(a) {
-  S.account = a ? lc(a) : null; S.ethBal = null; S.pf = null;
-  if (a) store('m98conn', 1); else { try { localStorage.removeItem('m98conn'); } catch { } }
-  refreshEth(); if (S.tk) loadParams(); if (S.account && S.ready) loadPortfolio(); render();
-}
+/* ---------- wallet (read only: an address and its ETH balance) ---------- */
 async function connect() {
-  if (!window.ethereum) throw new Error('No wallet detected (MetaMask, Rabby…). The site must be served over http(s), not opened as a file.');
-  const acc = await ethereum.request({ method: 'eth_requestAccounts' });
-  setAccount(acc[0]);
-}
-const tryConnect = () => connect().catch(e => toast(esc(e.code === 4001 ? 'Connection request rejected.' : e.message), true));
-async function ensureChain() {
-  if (!S.account) await connect();
-  if (parseInt(await ethereum.request({ method: 'eth_chainId' }), 16) === CFG.chainId) return;
-  try { await ethereum.request({ method: 'wallet_switchEthereumChain', params: [{ chainId: CFG.chainHex }] }); }
-  catch (e) {
-    if (e.code !== 4902) throw e;
-    await ethereum.request({ method: 'wallet_addEthereumChain', params: [{ chainId: CFG.chainHex, chainName: CFG.chainName, nativeCurrency: { name: 'Ether', symbol: 'ETH', decimals: 18 }, rpcUrls: [CFG.rpcDefault], blockExplorerUrls: [CFG.explorer] }] });
-  }
-}
-async function refreshEth() { if (!S.account) return; try { S.ethBal = BigInt(await rpc('eth_getBalance', [S.account, 'latest'])); } catch { } renderAcct(); }
-async function sendTx(tx, label) {
-  const hash = await ethereum.request({ method: 'eth_sendTransaction', params: [{ from: S.account, ...tx }] });
-  toast(`${esc(label)} submitted · ${txLink(hash)}`);
-  for (let i = 0; i < 120; i++) {
-    await new Promise(r => setTimeout(r, 1000));
-    let rc = null; try { rc = await rpc('eth_getTransactionReceipt', [hash]); } catch { }
-    if (rc) { if (rc.status !== '0x1') throw new Error(label + ' reverted'); return hash; }
-  }
-  throw new Error(label + ': no confirmation after 2 minutes, check the explorer');
-}
-async function approveIfNeeded(token, spender, amt) {
-  const r = await rpc('eth_call', [{ to: token, data: SEL.allowance + padA(S.account) + padA(spender) }, 'latest']);
-  if (W(r, 0) >= amt) return;
-  await sendTx({ to: token, data: SEL.approve + padA(spender) + pad(amt) }, 'Approval');
-}
-async function trade(L, buy, amt, prm, pre) {
-  await ensureChain();
-  const p = pairMeta(L.pair), cfg = pre[buy ? 'buy' : 'sell'];
-  if (num(cfg.maxGas) > 0 && S.gas != null && S.gas > num(cfg.maxGas)) throw new Error(`Gas is ${compact(S.gas, 3)} gwei, above your ${cfg.maxGas} gwei limit`);
-  const gas = cfg.gasMode === 'custom' && num(cfg.gas) > 0 ? { gasPrice: '0x' + BigInt(Math.round(num(cfg.gas) * 1e9)).toString(16) } : {};
-  if (p.pending) throw new Error('Quote asset still loading, try again');
-  if (!prm || !prm.known) {                    // always re-read fees and reserves before signing
-    const r = await batch([call(L.curve, SEL.feeBps), call(L.curve, SEL.creatorTaxBps), call(L.curve, SEL.sellableTokens), call(L.curve, SEL.snipe + padA(S.account)), call(L.curve, SEL.getReserves)]);
-    if (!r[0] || !r[4]) throw new Error('Could not read the curve, order cancelled');
-    prm = { fee: W(r[0], 0), tax: r[1] ? W(r[1], 0) : 0n, sellable: r[2] ? W(r[2], 0) : null, snipe: r[3] ? W(r[3], 0) : 0n, known: true };
-    L.qR = W(r[4], 0); L.tR = W(r[4], 1);
-  }
-  if (buy && cfg.maxTax !== '' && num(cfg.maxTax) >= 0 && Number(prm.tax) / 100 > num(cfg.maxTax)) throw new Error(`Creator tax is ${Number(prm.tax) / 100}%, above your ${cfg.maxTax}% limit`);
-  if (buy && cfg.maxSnipe !== '' && num(cfg.maxSnipe) >= 0 && Number(prm.snipe) / 100 > num(cfg.maxSnipe)) throw new Error(`Anti-snipe tax is ${Number(prm.snipe) / 100}% right now, above your ${cfg.maxSnipe}% limit`);
-  const q = quote(L, prm, buy, amt, num(cfg.slip) || 5);
-  if (!q || q.out <= 0n) throw new Error('Could not price this order');
-  if (buy) {
-    if (!p.native) await approveIfNeeded(L.pair, L.curve, amt);
-    const tx = { to: L.curve, data: SEL.buy + pad(amt) + pad(q.min) + padA(S.account), ...gas };
-    if (p.native) tx.value = '0x' + amt.toString(16);
-    return sendTx(tx, `Buy ${L.symbol}`);
-  }
-  await approveIfNeeded(L.token, L.curve, amt);
-  return sendTx({ to: L.curve, data: SEL.sell + pad(amt) + pad(q.min) + padA(S.account), ...gas }, `Sell ${L.symbol}`);
-}
-async function runTrade(L, buy, amt, prm, pre, btn) {
-  if (btn) btn.disabled = true;
+  if (S.account) { S.account = null; S.ethBal = null; return paintChrome(); }
+  if (!window.ethereum) return toast('No wallet found in this browser. Paper mode works without one.', true);
   try {
-    if (amt <= 0n) throw new Error('Enter an amount');
-    const h = await trade(L, buy, amt, prm, pre);
-    note(`${buy ? 'Bought' : 'Sold'} <a href="#t/${L.token}">${esc(L.symbol)}</a> · ${txLink(h)}`); L.dirty = true; loadParams(); refreshEth(); loadPortfolio();
-  } catch (e) { toast(esc(e.code === 4001 ? 'Transaction rejected in wallet.' : (e.shortMessage || e.message || 'Error')), true); }
-  finally { if (btn) btn.disabled = false; }
+    const acc = await ethereum.request({ method: 'eth_requestAccounts' }); S.account = acc[0];
+    try { await ethereum.request({ method: 'wallet_switchEthereumChain', params: [{ chainId: CFG.chainHex }] }); }
+    catch (e) { if (e.code === 4902) await ethereum.request({ method: 'wallet_addEthereumChain', params: [{ chainId: CFG.chainHex, chainName: CFG.chainName, nativeCurrency: { name: 'Ether', symbol: 'ETH', decimals: 18 }, rpcUrls: [CFG.rpcDefault], blockExplorerUrls: [CFG.explorer] }] }); }
+    try { const [b] = await batch([['eth_getBalance', [S.account, 'latest']]]); if (b) S.ethBal = Number(BigInt(b)) / 1e18; } catch { }
+    toast('Wallet connected. Paper mode sends no transactions.');
+  } catch (e) { toast(e.code === 4001 ? 'Connection request rejected.' : (e.message || 'Could not connect the wallet.'), true); }
+  paintChrome();
 }
 
-/* ---------- navigation & events ---------- */
+/* ---------- chrome ---------- */
+function paintChrome() {
+  const c = $('chain'); c.className = 'chain ' + (S.live ? (S.stale ? 'warn' : 'ok') : S.live === false ? 'warn' : '');
+  $('chainTxt').textContent = S.live ? (S.stale ? 'Chain not answering' : 'ETH ' + usd(S.ethUsd).replace(/\.\d+$/, '') + ' · block ' + S.block.toLocaleString('en-US')) : S.live === false ? 'Sample data' : 'Connecting';
+  $('walletBtn').textContent = S.account ? short(S.account) + (S.ethBal != null ? ' · ' + S.ethBal.toFixed(3) + ' ETH' : '') : 'Connect wallet';
+  $('walletBtn').title = S.account ? 'Click to disconnect' : '';
+  const n = $('notice');
+  if (S.live === false) { n.hidden = false; n.innerHTML = 'Robinhood Chain did not answer, so these are sample numbers, not live ones. <button class="link" data-act="retry">Try again</button> <button class="link" data-act="rpc">Use another RPC</button>'; } else n.hidden = true;
+}
+const pairHtml = p => `<span class="pair"><span class="coins"><i style="--c:${hue(p.baseSym)}">${esc(p.baseSym[0])}</i><i style="--c:${hue(p.quoteSym)}">${esc(p.quoteSym[0])}</i></span><span><b>${esc(p.baseSym)} / ${esc(p.quoteSym)}</b><small>${esc(p.venue)} · ${(p.fee * 100).toFixed(2).replace(/0$/, '')}% fee</small></span></span>`;
+const hue = s => { let h = 0; for (const ch of s) h = (h * 31 + ch.charCodeAt(0)) % 360; return `hsl(${h} 32% 62%)`; };
+function bandViz(a, b, P, cls = '') {
+  const lo = Math.min(a, P) / 1.0, hi = Math.max(b, P), span = (b - a) * 2.4, mid = (a + b) / 2, x0 = Math.min(mid - span / 2, lo - (b - a) * .15), x1 = Math.max(mid + span / 2, hi + (b - a) * .15), x = v => clamp((v - x0) / (x1 - x0) * 100, 1, 99);
+  return `<div class="bandviz ${cls}"><span class="rng" style="left:${x(a)}%;width:${x(b) - x(a)}%"></span><span class="px ${P >= a && P <= b ? '' : 'out'}" style="left:${x(P)}%"></span><em style="left:${x(a)}%">${sig(a)}</em><em class="r" style="left:${x(b)}%">${sig(b)}</em></div>`;
+}
+
+/* ---------- views ---------- */
+const V = {};
+V.home = () => {
+  const p = S.pools.get(CFG.pools[0][0]) || [...S.pools.values()][0];
+  return `
+<section class="hero">
+  <img class="statue" src="assets/statue.webp" alt="" width="1000" height="1375">
+  <div class="wrap herogrid">
+    <div class="herocopy">
+      <h1>Liquidity that keeps its aim.</h1>
+      <p class="lede">Loxley places your liquidity in a price band on Robinhood Chain. When the price leaves the band, a keeper moves it back, without selling what you hold.</p>
+      <div class="cta"><a class="btn dark" href="#/pools">Open the pools</a><a class="btn light" href="#/docs">How it works</a></div>
+      <p class="papernote">Paper mode: live prices and pool depth, simulated positions. No real funds move.</p>
+    </div>
+    <div class="glass herocard" id="heroCard">${p ? heroCard(p) : ''}</div>
+  </div>
+</section>
+<section class="steps wrap">
+  <h2>From a pool to a kept position</h2>
+  <ol>
+    <li><span>1</span><h3>Pick a pool</h3><p>Each pool shows its price, its depth and what its liquidity earned in fees over the last day, read from the chain.</p></li>
+    <li><span>2</span><h3>Set a band</h3><p>A band is a price floor and ceiling. Run it over the pool's recent prices first, then deposit one token.</p></li>
+    <li><span>3</span><h3>The keeper keeps it</h3><p>After the delay you chose, the keeper places the band against the new price. It pays gas from your tank and never swaps.</p></li>
+  </ol>
+</section>
+<section class="wrap facts">
+  <div class="glass fact"><h3>A move costs gas, and only gas</h3><p>Most managers sell half of your position at every rebalance, which turns a paper loss into a real one. Loxley places what you already hold beside the price and waits for it to come back.</p></div>
+  <div class="glass fact"><h3>Fees counted from the chain</h3><p>Earnings are measured from the pool's own fee counters, block by block, for the share of liquidity your band holds. They are not a projected APR.</p></div>
+  <div class="glass fact"><h3>You set the limits</h3><p>Width, delay, automatic moves, compounding and an optional stop price are yours to change on a live position. The keeper stops when the tank is empty; nothing is sold.</p></div>
+</section>
+<section class="wrap risk">
+  <h2>What a band does not protect you from</h2>
+  <p>Providing liquidity is market making. It can lose to simply holding the two tokens when the price trends one way, and automation does not change that. Try a band on past prices before you trust it with money. <a href="#/docs">Read the risks</a></p>
+</section>`;
+};
+function heroCard(p) {
+  const w = S.heroW, { a, b } = edges(p.P, w);
+  return `<div class="cardtop">${pairHtml(p)}<span class="pill ${p.sample ? 'paper' : 'live'}">${p.sample ? 'Sample' : 'Live'}</span></div>
+  <div class="bigpx"><span data-live="heroPx">${sig(p.P)}</span><small>${esc(p.quoteSym)} per ${esc(p.baseSym)}</small></div>
+  ${bandViz(a, b, p.P)}
+  <label class="slider">Band width <output>${w}%</output><input type="range" id="heroW" min="0.5" max="40" step="0.5" value="${w}" aria-label="Band width in percent"></label>
+  <dl class="mini"><div><dt>Depth against full range</dt><dd>${depth(w).toFixed(0)}×</dd></div><div><dt>One keeper move today</dt><dd>${usd(moveCostEth() * (S.ethUsd || 0))}</dd></div></dl>
+  <a class="btn dark wide" href="#/pool/${p.id}?w=${w}">Try this band</a>`;
+}
+V.pools = () => {
+  const q = lc(S.q || ''), rows = [...S.pools.values()].filter(p => !q || lc(p.baseSym + p.quoteSym + p.id).includes(q)).sort((x, y) => (tvlUsd(y) || 0) - (tvlUsd(x) || 0));
+  return `<section class="wrap page">
+  <div class="pagehead"><div><h1>Pools</h1><p>Uniswap V3 pools on Robinhood Chain, priced against USDG or WETH. Fee figures are what the pool's liquidity earned over the last ${rows[0]?.rateHours || 24} hours.</p></div>
+  <input class="search" id="q" type="search" placeholder="Search a ticker or address" value="${esc(S.q || '')}" aria-label="Search pools"></div>
+  <div class="glass tablewrap"><table class="tbl"><thead><tr><th>Pool</th><th class="n">Price</th><th class="n">Depth</th><th class="n">Volume, 24 h</th><th class="n">Fee income, yearly rate</th><th></th></tr></thead><tbody>
+  ${rows.map(p => `<tr data-go="#/pool/${p.id}"><td>${pairHtml(p)}</td><td class="n">${sig(p.P)} <small>${esc(p.quoteSym)}</small></td><td class="n">${usd(tvlUsd(p))}</td><td class="n">${volUsd(p) == null ? '—' : '≈ ' + usd(volUsd(p))}</td><td class="n">${feeApr(p) == null ? '—' : feeApr(p).toFixed(1) + '%'}</td><td class="n"><a class="btn light sm" href="#/pool/${p.id}">Open</a></td></tr>`).join('') || `<tr><td colspan="6" class="empty">No pool matches “${esc(S.q)}”. Paste its address below to add it.</td></tr>`}
+  </tbody></table></div>
+  <p class="hint">Fee income is before impermanent loss and gas, spread over all of the pool's liquidity. A band earns more per dollar while the price is inside it and nothing outside.</p>
+  <form class="glass addpool" id="addPool"><div><h3>Add a pool</h3><p>Paste the address of any Uniswap V3 pool on Robinhood Chain that trades against USDG or WETH. Loxley reads it from the chain; nobody has reviewed it.</p></div><input name="addr" placeholder="0x… pool address" autocomplete="off" spellcheck="false" aria-label="Pool address"><button class="btn dark">Add pool</button></form>
+</section>`;
+};
+V.pool = (id, qs) => {
+  const p = S.pools.get(lc(id)); if (!p) return `<section class="wrap page"><h1>Pool not found</h1><p>This address is not in your list. <a href="#/pools">Back to the pools</a></p></section>`;
+  if (!p.candles) { loadHistory(p).then(() => S.route === 'pool/' + p.id && route()); return `<section class="wrap page"><a class="back" href="#/pools">All pools</a><p class="loading">Reading this pool's recent prices…</p></section>`; }
+  const F = S.form && S.form.pool === p.id ? S.form : (S.form = { pool: p.id, w: +new URLSearchParams(qs).get('w') || bandsFor(p)[1].w, delay: bandsFor(p)[1].d, auto: true, compound: true, amount: p.quoteSym === 'USDG' ? 1000 : 0.5, stop: '' });
+  const bands = bandsFor(p), { a, b } = edges(p.P, F.w), V0 = +F.amount > 0 ? +F.amount : (p.quoteSym === 'USDG' ? 1000 : 0.5), sim = simulate(p, p.candles, { w: F.w, delay: F.delay, auto: F.auto, V: V0 });
+  S.sim = sim; const bal = DB.bal[p.quoteSym] || 0, cost = moveCostEth(), qU = quoteUsd(p);
+  const amtErr = !(+F.amount > 0) ? 'Enter an amount, like 250.' : +F.amount > bal ? `You have ${sig(bal)} paper ${p.quoteSym}.` : '';
+  const stopErr = F.stop !== '' && !(+F.stop > 0 && +F.stop < a) ? `A stop sits under the band: below ${sig(a)}.` : '';
+  return `<section class="wrap page">
+  <a class="back" href="#/pools">All pools</a>
+  <div class="pagehead"><div>${pairHtml(p)}<div class="bigpx"><span data-live="px">${sig(p.P)}</span><small>${esc(p.quoteSym)} per ${esc(p.baseSym)}</small></div></div>
+    <dl class="stats"><div><dt>Depth</dt><dd>${usd(tvlUsd(p))}</dd></div><div><dt>Volume, 24 h</dt><dd>${volUsd(p) == null ? '—' : '≈ ' + usd(volUsd(p))}</dd></div><div><dt>Fee income, yearly rate</dt><dd>${feeApr(p) == null ? '—' : feeApr(p).toFixed(1) + '%'}</dd></div></dl></div>
+  <div class="poolgrid">
+    <div class="col">
+      <div class="glass panel"><div class="panelhead"><h2>Price and your band</h2><span class="tag">${p.hist === 'real' ? 'Last ' + Math.round(sim.days) + ' days' : p.hist === 'sample' ? 'Sample prices' : 'No price history for this pool: a synthetic path'}</span></div><div class="chart" id="pxChart"></div></div>
+      <div class="glass panel"><div class="panelhead"><h2>This band on past prices</h2><span class="tag">${sig(V0)} ${esc(p.quoteSym)} over ${sim.days.toFixed(1)} days</span></div>
+        <dl class="simgrid">
+          <div class="lead"><dt>Against holding</dt><dd class="${sign(sim.vsHold)}">${pct(sim.vsHold)}</dd><small>${pct(sim.perDay, 3)} a day</small></div>
+          <div><dt>Fees earned</dt><dd>${sig(sim.fees)} <small>${esc(p.quoteSym)}</small></dd></div>
+          <div><dt>Time in range</dt><dd>${sim.inRange.toFixed(0)}%</dd></div>
+          <div><dt>Keeper moves</dt><dd>${sim.moves}</dd></div>
+          <div><dt>Gas paid</dt><dd>${usd(sim.gas * (qU || 0))}</dd></div>
+        </dl>
+        <div class="chart short" id="simChart"></div>
+        <p class="hint">Dark line: the band with its fees, after gas. Pale line: holding the same tokens. Fees use the pool's fee rate of the last ${p.rateHours || 24} hours for the whole period${feeRate(p) == null ? ' (not readable just now, so fees show as zero)' : ''}. The past does not predict the next week.</p>
+      </div>
+    </div>
+    <form class="glass panel deposit" id="dep" novalidate>
+      <h2>Open a position</h2>
+      <fieldset class="bands"><legend>Band</legend>${bands.map(x => `<button type="button" class="band ${F.w === x.w ? 'on' : ''}" data-band="${x.w}" data-delay="${x.d}"><b>${x.k}</b><span>${x.w}% wide</span><small>${depth(x.w).toFixed(0)}× depth</small></button>`).join('')}</fieldset>
+      <label class="field">Your own width, %<input name="w" inputmode="decimal" value="${F.w}" aria-describedby="wHelp"></label>
+      <p class="help" id="wHelp">${sig(a)} to ${sig(b)} ${esc(p.quoteSym)}. Narrow earns more per dollar and leaves the range sooner.</p>
+      ${bandViz(a, b, p.P)}
+      <label class="field">Wait before moving<select name="delay">${[0, 5, 15, 60, 240, 1440].map(m => `<option value="${m}" ${F.delay === m ? 'selected' : ''}>${dur(m)}</option>`).join('')}</select></label>
+      <label class="check"><input type="checkbox" name="auto" ${F.auto ? 'checked' : ''}> Let the keeper move the band</label>
+      <label class="check"><input type="checkbox" name="compound" ${F.compound ? 'checked' : ''}> Add earned fees back at each move</label>
+      <label class="field">Stop price, optional<input name="stop" inputmode="decimal" value="${esc(F.stop)}" placeholder="no stop"></label>
+      <p class="help ${stopErr ? 'err' : ''}">${stopErr || `If the price falls to it, the position closes into ${esc(p.quoteSym)}.`}</p>
+      <label class="field">Amount, ${esc(p.quoteSym)}<input name="amount" inputmode="decimal" value="${esc(F.amount)}"></label>
+      <p class="help ${amtErr && F.touched ? 'err' : ''}">${amtErr && F.touched ? amtErr : `Paper balance: ${sig(bal)} ${esc(p.quoteSym)}${qU && +F.amount > 0 ? ' · about ' + usd(F.amount * qU) : ''}. Half is counted as ${esc(p.baseSym)} at the pool price.`}</p>
+      ${DB.tank < cost * 3 ? `<p class="warn">The gas tank holds ${sig(DB.tank)} ETH, less than three keeper moves (${sig(cost * 3)} ETH). <a href="#/dashboard">Top up the tank</a> or the keeper cannot look after this position.</p>` : ''}
+      <button class="btn dark wide" ${amtErr || stopErr ? 'aria-disabled="true"' : ''}>Open paper position</button>
+      <p class="fine">Nothing is signed and no funds move. One keeper move costs about ${usd(cost * (S.ethUsd || 0))} at today's gas price.</p>
+    </form>
+  </div></section>`;
+};
+function posCard(pos) {
+  const p = poolOf(pos); if (!p) return `<article class="glass pos"><h3>${esc(pos.pair)}</h3><p class="hint">This pool is not readable right now, so the position is not updated. It is kept as it was.</p></article>`;
+  const P = p.P, inR = P >= pos.a && P <= pos.b, w = posWorth(pos, P), f = posFees(pos, P), hold = pos.hx * P + pos.hy, gasQ = pos.gas * (S.ethUsd || 0) / (quoteUsd(p) || 1), net = w + f + pos.paid - pos.putIn - gasQ, am = amounts(pos.L, pos.a, pos.b, P), share = w > 0 ? am.x * P / w * 100 : 0;
+  const left = pos.outSince ? pos.delay * 60000 - (Date.now() - pos.outSince) : 0;
+  const st = inR ? ['in', 'In range'] : pos.paused ? ['bad', 'Keeper paused: tank empty'] : !pos.auto ? ['out', 'Out of range, manual'] : ['out', left > 0 ? 'Out of range, moving in ' + dur(Math.ceil(left / 60000)) : 'Out of range, moving'];
+  return `<article class="glass pos" data-pos="${pos.id}">
+    <div class="cardtop">${pairHtml(p)}<span class="pill st-${st[0]}">${st[1]}</span></div>
+    ${bandViz(pos.a, pos.b, P)}
+    <dl class="posgrid">
+      <div><dt>Worth now</dt><dd>${sig(w)} <small>${esc(p.quoteSym)}</small></dd><small>${share.toFixed(0)}% ${esc(p.baseSym)} / ${(100 - share).toFixed(0)}% ${esc(p.quoteSym)}</small></div>
+      <div><dt>Put in</dt><dd>${sig(pos.putIn)} <small>${esc(p.quoteSym)}</small></dd><small>${ago(pos.opened)}</small></div>
+      <div><dt>Fees earned</dt><dd>${sig(f + pos.paid + (pos.cmp || 0), 3)} <small>${esc(p.quoteSym)}</small></dd><small>${sig(f, 3)} unclaimed</small></div>
+      <div><dt>Net result</dt><dd class="${sign(net)}">${net >= 0 ? '+' : '−'}${sig(Math.abs(net), 3)} <small>${esc(p.quoteSym)}</small></dd><small>${pct((w + f + pos.paid - gasQ - hold) / pos.putIn * 100)} against holding</small></div>
+      <div><dt>Keeper</dt><dd>${pos.moves} <small>${pos.moves === 1 ? 'move' : 'moves'}</small></dd><small>${sig(pos.gas)} ETH gas</small></div>
+      <div><dt>Rules</dt><dd>${pos.w}% <small>wide</small></dd><small>${pos.auto ? 'moves after ' + dur(pos.delay) : 'manual'}${pos.stop ? ', stop ' + sig(pos.stop) : ''}</small></div>
+    </dl>
+    <div class="acts"><button class="btn light sm" data-act="move" ${inR ? 'aria-disabled="true" title="The band still holds the price"' : ''}>Move band now</button><button class="btn light sm" data-act="edit">Edit rules</button><button class="btn light sm" data-act="add">Add funds</button><button class="btn light sm" data-act="claim" ${f > 0 ? '' : 'aria-disabled="true"'}>Claim fees</button><button class="btn ghost sm" data-act="close">Close position</button></div>
+  </article>`;
+}
+V.dashboard = () => {
+  const cost = moveCostEth(), tot = DB.positions.reduce((s, pos) => { const p = poolOf(pos); return p && quoteUsd(p) ? s + (posWorth(pos, p.P) + posFees(pos, p.P)) * quoteUsd(p) : s; }, 0);
+  return `<section class="wrap page">
+  <div class="pagehead"><div><h1>Dashboard</h1><p>Paper positions kept in this browser. The keeper runs while this tab is open; fees for the time it was closed are counted when the band held the price at both ends.</p></div>
+    <dl class="stats"><div><dt>In positions</dt><dd data-live="tot">${usd(tot)}</dd></div><div><dt>Paper balance</dt><dd>${sig(DB.bal.USDG)} <small>USDG</small></dd><small>${sig(DB.bal.WETH)} WETH · ${sig(DB.bal.ETH)} ETH</small></div></dl></div>
+  <div class="glass tank ${DB.tank < cost ? 'low' : ''}">
+    <div><h2>Gas tank</h2><p>Every keeper move is paid from this tank. It holds <b>${sig(DB.tank)} ETH</b>, enough for about <b>${cost ? Math.floor(DB.tank / cost) : 0}</b> moves at today's gas price (${sig(cost)} ETH each).${DB.tank < cost ? ' The keeper is paused until you top it up; nothing is sold.' : ''}</p></div>
+    <div class="acts"><button class="btn dark sm" data-act="tankIn">Top up</button><button class="btn light sm" data-act="tankOut" ${DB.tank > 0 ? '' : 'aria-disabled="true"'}>Withdraw</button></div>
+  </div>
+  <h2 class="sub">Open positions</h2>
+  <div class="posgridwrap">${DB.positions.map(posCard).join('') || `<div class="glass emptycard"><p>No position yet. Pick a pool, try a band on its past prices, then open one with paper funds.</p><a class="btn dark" href="#/pools">Open the pools</a></div>`}</div>
+  ${DB.closed.length ? `<h2 class="sub">Closed positions</h2><div class="glass tablewrap"><table class="tbl"><thead><tr><th>Pool</th><th>Opened</th><th>Closed</th><th class="n">Put in</th><th class="n">Got back</th><th class="n">Result</th><th>Reason</th></tr></thead><tbody>${DB.closed.map(c => `<tr><td><b>${esc(c.pair)}</b></td><td>${new Date(c.opened).toLocaleDateString()}</td><td>${new Date(c.closed).toLocaleDateString()}</td><td class="n">${sig(c.putIn)} ${esc(c.quote)}</td><td class="n">${sig(c.got)} ${esc(c.quote)}</td><td class="n ${sign(c.got - c.putIn)}">${pct((c.got - c.putIn) / c.putIn * 100)}</td><td>${esc(c.why)}</td></tr>`).join('')}</tbody></table></div>` : ''}
+  <div class="subrow"><h2 class="sub">Activity</h2><div class="acts"><button class="btn light sm" data-act="csv" ${DB.log.length ? '' : 'aria-disabled="true"'}>Download CSV</button><button class="btn ghost sm" data-act="reset">Reset paper account</button></div></div>
+  <div class="glass tablewrap"><table class="tbl log"><tbody>${DB.log.slice(0, 40).map(l => `<tr><td class="when">${ago(l.t)}</td><td><b>${esc(l.pair || '')}</b></td><td>${esc(l.what)}</td><td class="dim">${esc(l.detail || '')}</td></tr>`).join('') || '<tr><td class="empty">Nothing has happened yet. Keeper moves, claims and closes are listed here.</td></tr>'}</tbody></table></div>
+</section>`;
+};
+V.docs = () => `<section class="wrap page docs">
+  <aside><nav aria-label="Docs"><a href="#/docs" data-jump="d-start">Start here</a><a data-jump="d-band" href="#/docs">Bands</a><a data-jump="d-keeper" href="#/docs">The keeper</a><a data-jump="d-fees" href="#/docs">Fees and gas</a><a data-jump="d-paper" href="#/docs">Live and paper</a><a data-jump="d-risk" href="#/docs">Risks</a></nav></aside>
+  <article>
+    <h1>How Loxley works</h1>
+    <p class="lede">Everything below describes what this version does today. Where something is planned and not built, it says so.</p>
+    <h2 id="d-start">Start here</h2>
+    <p>Loxley puts liquidity in a price band of a Uniswap V3 pool on Robinhood Chain, and a keeper moves the band when the price leaves it. You pick the pool, the width of the band and how long the keeper waits. The position stays yours and you can close it at any time.</p>
+    <ol><li><b>Look first.</b> The pools page lists each pool's price, depth and the fees its liquidity earned over the last day.</li><li><b>Try it on the past.</b> Every pool page runs your band over the pool's recent prices and shows the result against holding.</li><li><b>Fill the gas tank.</b> Keeper moves are paid from it.</li><li><b>Open a position.</b> Deposit one token; half is counted as the other token at the pool price.</li><li><b>Watch it.</b> The dashboard shows worth, fees, keeper moves and gas for each position.</li></ol>
+    <h2 id="d-band">Bands, and why width is the decision</h2>
+    <p>A band is a price floor and ceiling. Inside it you hold both tokens and every trade passing through pays you a fee. Outside it you hold one token, whichever the market moved away from, and earn nothing until the price returns or the band is moved.</p>
+    <p>The same money in a narrower band is deeper: a 2% band is about ${depth(2).toFixed(0)} times deeper than the same money spread over every price, a 10% band about ${depth(10).toFixed(0)} times. Deeper earns more per dollar and leaves the range sooner. The three suggested bands on a pool page are sized from how much that pool's price has moved per day.</p>
+    <h2 id="d-keeper">The keeper does not swap</h2>
+    <p>Most liquidity managers rebalance: they withdraw, sell about half of what came out and open a new band around the new price. That sale turns an unrealised loss into a real one, every time.</p>
+    <p>Loxley's keeper places what the position already holds beside the current price. If the price rose above the band you hold only the quote token, so the new band sits just under the price. If it fell, you hold only the base token and the new band sits just above. The band starts earning again as soon as the price moves back into it. The cost of that choice: if the price keeps running the same way, the band waits, and the keeper moves it again after the delay.</p>
+    <p>A delay keeps the keeper from chasing a wick. A stop price, if you set one, is the one case where the position is sold: it closes into the quote token.</p>
+    <h2 id="d-fees">Fees and gas</h2>
+    <p>Fee earnings are computed from the pool's fee-growth counters on the chain, for the liquidity your band holds, only while the price is inside the band. Your own liquidity is counted as added to the pool's, so a large deposit in a thin pool earns a smaller share per dollar.</p>
+    <p>Each keeper move is charged to your gas tank at the chain's current gas price for ${CFG.moveGas.toLocaleString('en-US')} gas. When the tank is empty the keeper pauses. Nothing is lost or sold; the band stops moving until you top up.</p>
+    <p>This version charges no protocol fee.</p>
+    <h2 id="d-paper">What is live and what is paper</h2>
+    <table class="tbl plain"><tbody><tr><th>Read from Robinhood Chain</th><td>Pool prices, depth, fee tiers, fee growth, gas price, block number, your wallet's ETH balance</td></tr><tr><th>From a price-history service</th><td>Past candles for the chart and the simulator. When it has none for a pool the page says so and uses a synthetic path.</td></tr><tr><th>Simulated in your browser</th><td>Deposits, positions, the keeper, the gas tank and all balances. They are saved in this browser only.</td></tr><tr><th>Not built yet</th><td>The vault and keeper contracts that would hold real deposits. Until they are deployed and reviewed, Loxley sends no transaction and holds no funds.</td></tr></tbody></table>
+    <h2 id="d-risk">Risks</h2>
+    <p>Concentrated liquidity is a trade and it can lose to holding the two tokens. In a one-way move a band ends up entirely in the token that fell. Thin pools can be pushed to a price by one trader. Tokenized stocks trade around the clock here while their home market is closed. Smart contracts can have bugs.</p>
+    <p>Loxley is software, not an adviser. Paper results come from a model that assumes your trades do not move the price and that entering costs nothing; a real position would do slightly worse.</p>
+    <p class="fine">Independent project. Not affiliated with Robinhood Markets, Inc.</p>
+  </article></section>`;
+
+/* ---------- charts ---------- */
+function chartBase(el, h) {
+  const c = LightweightCharts.createChart(el, { height: h, autoSize: true, layout: { background: { color: 'transparent' }, textColor: '#6d6478', fontFamily: 'Inter, system-ui, sans-serif', fontSize: 11 }, grid: { vertLines: { visible: false }, horzLines: { color: 'rgba(109,90,124,.10)' } }, rightPriceScale: { borderVisible: false, scaleMargins: { top: .14, bottom: .14 } }, timeScale: { borderVisible: false, timeVisible: true }, crosshair: { mode: 0 }, handleScroll: false, handleScale: false });
+  S.charts.push(c); return c;
+}
+function drawCharts(p) {
+  const prec = clamp(Math.ceil(-Math.log10(p.P)) + 4, 2, 12), fmt = { type: 'price', precision: prec, minMove: +(10 ** -prec).toFixed(prec) };
+  const a = $('pxChart'), b = $('simChart'); if (!a || !window.LightweightCharts) return;
+  const c1 = chartBase(a, 280), s1 = c1.addCandlestickSeries({ upColor: '#4f8a66', downColor: '#b9647a', wickUpColor: '#4f8a66', wickDownColor: '#b9647a', borderVisible: false, priceFormat: fmt });
+  s1.setData(p.candles); const e = edges(p.P, S.form.w);
+  for (const [v, t] of [[e.b, 'Ceiling'], [e.a, 'Floor']]) s1.createPriceLine({ price: v, color: '#3f7355', lineWidth: 1, lineStyle: 2, title: t });
+  if (+S.form.stop > 0) s1.createPriceLine({ price: +S.form.stop, color: '#b4526a', lineWidth: 1, lineStyle: 0, title: 'Stop' });
+  c1.timeScale().fitContent();
+  const c2 = chartBase(b, 170), hold = c2.addLineSeries({ color: '#bfaec8', lineWidth: 2, priceLineVisible: false, lastValueVisible: false, priceFormat: fmt }), pos = c2.addLineSeries({ color: '#28252d', lineWidth: 2, priceLineVisible: false, lastValueVisible: false, priceFormat: fmt });
+  hold.setData(S.sim.series.map(x => ({ time: x.time, value: x.hold }))); pos.setData(S.sim.series.map(x => ({ time: x.time, value: x.pos }))); c2.timeScale().fitContent();
+}
+
+/* ---------- router ---------- */
 function route() {
-  const h = location.hash.slice(1) || 'pulse', m = h.match(/^t\/(0x[0-9a-fA-F]{40})$/);
-  const view = m ? 'token' : ['markets', 'track', 'portfolio'].includes(h) ? h : 'pulse';
-  S.view = view;
-  for (const v of ['pulse', 'markets', 'track', 'portfolio', 'token']) $('view-' + v).hidden = v !== view;
-  document.querySelectorAll('[data-nav]').forEach(a => a.classList.toggle('on', a.dataset.nav === view));
-  closeMenus(); $('searchResults').hidden = true;
-  if (view === 'token') { if (!S.tk || S.tk.token !== lc(m[1])) openToken(m[1]); }
-  else S.tk = null;
-  if (view === 'markets') loadMarkets();
-  render();
+  if (!S.ready) return;
+  const [path, qs] = (location.hash.replace(/^#\/?/, '') || 'home').split('?'), [name, arg] = path.split('/');
+  const view = V[name] ? name : 'home'; S.route = arg ? view + '/' + lc(arg) : view;
+  S.charts.forEach(c => c.remove()); S.charts = [];
+  const keep = document.activeElement?.name && document.activeElement.form?.id === 'dep' ? [document.activeElement.name, document.activeElement.selectionStart] : null;
+  $('view').innerHTML = V[view](arg, qs);
+  document.body.dataset.view = view;
+  document.querySelectorAll('[data-nav]').forEach(a => a.classList.toggle('on', a.dataset.nav === (view === 'pool' ? 'pools' : view)));
+  if (view === 'pool' && S.pools.get(lc(arg))?.candles) { drawCharts(S.pools.get(lc(arg))); if (keep) { const el = $('dep')?.elements[keep[0]]; if (el) { el.focus(); try { el.setSelectionRange(keep[1], keep[1]); } catch { } } } }
 }
-function toggleFav(t) {
-  t = lc(t); S.favs.has(t) ? S.favs.delete(t) : S.favs.add(t);
-  store('m98favs', [...S.favs]); if (!S.byToken.has(t) && S.ready) resolveToken(t); render();
+function paintLive() {
+  const v = document.body.dataset.view, set = (k, t) => document.querySelectorAll(`[data-live="${k}"]`).forEach(e => e.textContent = t);
+  if ($('modal') && !$('modal').hidden) return;
+  if (v === 'home') { const p = S.pools.get(CFG.pools[0][0]) || [...S.pools.values()][0]; if (p && document.activeElement?.id !== 'heroW') $('heroCard').innerHTML = heroCard(p); }
+  else if (v === 'pool') { const p = S.pools.get(S.route.split('/')[1]); if (p) set('px', sig(p.P)); }
+  else if (v === 'dashboard') route();
+  else if (v === 'pools' && document.activeElement?.id !== 'q') route();
 }
-function searchResults() {
-  const v = $('searchInput').value.trim(), box = $('searchResults');
-  if (!v) { box.hidden = true; return; }
-  const q = v.toLowerCase(); let h = '';
-  if (isAddr(v)) h += `<a href="#t/${lc(v)}">Open <b>${short(v)}</b></a>`;
-  h += [...S.launches.values()].filter(L => `${L.symbol} ${L.name}`.toLowerCase().includes(q) || L.token === q).sort((a, b) => (mcOf(b) || 0) - (mcOf(a) || 0)).slice(0, 8)
-    .map(L => `<a href="#t/${L.token}"><span class="av xs">${avatarHtml(L)}</span><b>${esc(L.symbol)}</b> <span>${esc(L.name)}</span><span class="muted">${mcText(L)}</span></a>`).join('');
-  box.innerHTML = h || '<a>No match in the current window. Paste the token address instead.</a>';
-  box.hidden = false;
-}
-function loadPrefs() {
-  const s = load('m98term', {});
-  if (s.rpc) S.rpc = s.rpc; if (Array.isArray(s.presets) && s.presets.length === 3) S.presets = s.presets.map(x => typeof x === 'object' && x ? { buy: { ...mkPre(5).buy, ...x.buy }, sell: { ...mkPre(5).sell, ...x.sell } } : mkPre(Number(x) || 5));
-  if (s.preset != null) S.preset = +s.preset || 0; if (s.logos != null) S.logos = !!s.logos; if (s.notif != null) S.notif = !!s.notif; if (s.strip) S.strip = s.strip;
-  const c = load('m98cols', {}); for (const k of ['new', 'hot']) if (c[k]) { if (c[k].amt >= 0) S.cols[k].amt = +c[k].amt; if (c[k].pre >= 0 && c[k].pre < 3) S.cols[k].pre = +c[k].pre; }
-  S.filters = { new: {}, hot: {}, grad: {}, ...load('m98filters', {}) };
-  S.favs = new Set(load('m98favs', []).filter(isAddr).map(lc));
-  S.wallets = load('m98wallets', []).filter(w => w && isAddr(w.a));
-  S.recent = load('m98recent', []).filter(r => r && isAddr(r.t)).slice(0, 12);
-  document.querySelectorAll('.i[data-i]').forEach(el => { el.innerHTML = ICON[el.dataset.i] || ''; });
-  buildCtl();
-}
-const savePrefs = () => store('m98term', { rpc: S.rpc, presets: S.presets, preset: S.preset, logos: S.logos, notif: S.notif, strip: S.strip });
 
-document.addEventListener('click', e => {
-  const t = e.target, tk = S.tk, on = sel => t.closest(sel);
-  if (!on('.acct')) closeMenus();
-  if (!on('.search')) $('searchResults').hidden = true;
-  let el;
-  if ((el = on('[data-fav]'))) { e.preventDefault(); toggleFav(el.dataset.fav); return; }
-  if ((el = on('[data-cp]'))) { copy(el.dataset.cp); return; }
-  if ((el = on('[data-qb]'))) { const L = S.byToken.get(el.dataset.qb), c = S.cols[el.dataset.col]; if (L) runTrade(L, true, parseUnits(String(c.amt), 18), null, S.presets[c.pre], el); return; }
-  if ((el = on('[data-unwatch]'))) { S.wallets = S.wallets.filter(w => w.a !== el.dataset.unwatch); store('m98wallets', S.wallets); render(); return; }
-  if ((el = on('[data-strip]'))) { S.strip = el.dataset.strip; savePrefs(); renderStrip(); return; }
-  if ((el = on('[data-cpre]'))) { const [c, i] = el.dataset.cpre.split(':'); S.cols[c].pre = +i; saveCols(); ctlState(); render(); return; }
-  if ((el = on('[data-filter]'))) { openFilters(el.dataset.filter); return; }
-  if ((el = on('[data-act]'))) {
-    closeMenus(); const a = el.dataset.act;
-    if (a === 'settings') openSettings(); else if (a === 'notes') openNotes(); else if (a === 'logout') setAccount(null);
-    else if (a === 'tset') { TS.side = el.dataset.col ? 'buy' : (S.tk?.tab || 'buy'); openTset(el.dataset.col ? S.cols[el.dataset.col].pre : S.preset); }
-    return;
-  }
-  if (on('#connectBtn')) { tryConnect(); return; }
-  if (on('#balBtn')) { $('balMenu').hidden ? openMenu('balMenu') : closeMenus(); return; }
-  if (on('#avBtn')) { $('avMenu').hidden ? openMenu('avMenu') : closeMenus(); return; }
-  if (on('a[href]')) return;
-  if ((el = on('[data-token]')) && el.dataset.token) { S.pendingPool = el.dataset.pool || null; location.hash = '#t/' + el.dataset.token; return; }
-  if (t.dataset.fcol) { readFilters(); openFilters(t.dataset.fcol); return; }
-  if (t.id === 'fApply') { readFilters(); $('filters').hidden = true; render(); return; }
-  if (t.id === 'fReset') { S.filters[S.fcol] = {}; store('m98filters', S.filters); ctlState(); openFilters(S.fcol); render(); return; }
-  if (tk && (t.dataset.iv || t.dataset.unit || t.dataset.mode || t.dataset.log)) {
-    if (t.dataset.iv) { tk.iv = +t.dataset.iv; tk.fit = null; } if (t.dataset.unit) tk.unit = t.dataset.unit; if (t.dataset.mode) tk.mode = t.dataset.mode; if (t.dataset.log) tk.log = !tk.log;
-    renderCbar(); drawChart(); return;
-  }
-  if (tk && t.dataset.btab) { tk.btab = t.dataset.btab; renderToken(); return; }
-  if (tk && t.dataset.tf) { tk.tf[t.dataset.tf] = !tk.tf[t.dataset.tf]; renderToken(); return; }
-  if (t.dataset.tsp != null) { TS.pre = +t.dataset.tsp; openTset(); return; }
-  if (t.dataset.tss) { TS.side = t.dataset.tss; openTset(); return; }
-  if (t.dataset.gm) { S.presets[TS.pre][TS.side].gasMode = t.dataset.gm; tsApply(); openTset(); return; }
-  if (t.id === 'tsDone') { tsApply(); $('tset').hidden = true; return; }
-  if (t.dataset.tab && tk) { tk.tab = t.dataset.tab; tk.exact = null; renderPanels(); return; }
-  if (t.dataset.preset != null && tk) { S.preset = +t.dataset.preset; savePrefs(); tk.keepAmt = true; renderPanels(); return; }
-  if (t.dataset.amt) { $('amtIn').value = t.dataset.amt; updateQuote(); return; }
-  if (t.dataset.pct && tk?.tokBal != null) { const v = tk.tokBal * BigInt(t.dataset.pct) / 100n; $('amtIn').value = (Number(v / 10n ** 12n) / 1e6).toString(); tk.exact = v; updateQuote(); return; }
-  if (t.id === 'execBtn' && tk?.L) {
-    if (!S.account) { tryConnect(); return; }
-    const buy = tk.tab === 'buy', p = pairMeta(tk.L.pair);
-    runTrade(tk.L, buy, !buy && tk.exact ? tk.exact : parseUnits($('amtIn').value, buy ? p.dec : 18), tk.params, S.presets[S.preset], t); return;
-  }
-  if (t.id === 'pfRefresh') { S.account ? loadPortfolio() : tryConnect(); return; }
-  if (on('#settingsBtn')) { openSettings(); return; }
-  if (t.id === 'notesClear') { S.notes = []; openNotes(); return; }
-  if (t.dataset.close != null || t.classList.contains('modal')) { document.querySelectorAll('.modal').forEach(m => { m.hidden = true; }); return; }
-  if (t.id === 'setSave') {
-    const old = S.rpc; S.rpc = safeUrl($('setRpc').value) || CFG.rpcDefault; S.logos = $('setLogos').checked; S.notif = $('setNotif').checked;
-    savePrefs();
-    if (S.rpc !== old) location.reload(); else { $('settings').hidden = true; ctlState(); if (S.tk) renderPanels(); render(); }
-  }
+/* ---------- dialogs ---------- */
+function ask({ title, body, field, ok, danger }) {
+  return new Promise(res => {
+    const m = $('modal'); m.hidden = false;
+    m.innerHTML = `<form class="glass dialog" role="dialog" aria-modal="true" aria-label="${esc(title)}"><h2>${esc(title)}</h2><div class="dbody">${body || ''}</div>${field ? `<label class="field">${esc(field.label)}<input name="v" inputmode="decimal" value="${esc(field.value ?? '')}" autocomplete="off"></label><p class="help" id="dErr">${esc(field.help || '')}</p>` : ''}<div class="acts end"><button type="button" class="btn light" data-x>Cancel</button><button class="btn ${danger ? 'danger' : 'dark'}">${esc(ok)}</button></div></form>`;
+    const f = m.firstChild, done = v => { m.hidden = true; m.innerHTML = ''; res(v); };
+    f.querySelector('input,select')?.focus(); if (!field) f.querySelector('.acts .btn:last-child').focus();
+    f.onsubmit = e => { e.preventDefault(); if (!field) return done(Object.fromEntries(new FormData(f)) || true); const v = +f.v.value, err = field.check(v); if (err) { $('dErr').textContent = err; $('dErr').classList.add('err'); return; } done(v); };
+    f.querySelector('[data-x]').onclick = () => done(null); m.onclick = e => { if (e.target === m) done(null); };
+    f.onkeydown = e => { if (e.key === 'Escape') done(null); };
+  });
+}
+const num = v => isFinite(v) && v > 0;
+const ACT = {
+  async tankIn() { const v = await ask({ title: 'Top up the gas tank', field: { label: 'Amount, ETH', value: Math.min(DB.bal.ETH, 0.05) || '', help: `Paper balance: ${sig(DB.bal.ETH)} ETH. Only you can take it back.`, check: v => !num(v) ? 'Enter an amount, like 0.05.' : v > DB.bal.ETH ? `You have ${sig(DB.bal.ETH)} paper ETH.` : '' }, ok: 'Top up' }); if (v) { DB.bal.ETH -= v; DB.tank += v; logEv(0, 'Gas tank', 'Topped up', sig(v) + ' ETH'); toast('Topped up ' + sig(v) + ' ETH'); } },
+  async tankOut() { const v = await ask({ title: 'Withdraw from the gas tank', field: { label: 'Amount, ETH', value: +DB.tank.toFixed(6), help: `The tank holds ${sig(DB.tank)} ETH.`, check: v => !num(v) ? 'Enter an amount, like 0.05.' : v > DB.tank + 1e-12 ? `The tank holds ${sig(DB.tank)} ETH.` : '' }, ok: 'Withdraw' }); if (v) { const x = Math.min(v, DB.tank); DB.tank -= x; DB.bal.ETH += x; logEv(0, 'Gas tank', 'Withdrawn', sig(x) + ' ETH'); toast('Withdrew ' + sig(x) + ' ETH'); } },
+  move(pos) { const p = poolOf(pos); if (p.P >= pos.a && p.P <= pos.b) return toast('The band still holds the price. A move is only possible once the price leaves it.', true); if (!movePos(pos, 'you')) toast('The gas tank cannot pay for this move. Top it up first.', true); else toast('Band moved'); },
+  claim(pos) { const p = poolOf(pos), f = posFees(pos, p.P); if (!(f > 0)) return; DB.bal[p.quoteSym] += f; pos.paid += f; pos.fb = 0; pos.fq = 0; logEv(pos.id, pos.pair, 'Fees claimed', sig(f, 3) + ' ' + p.quoteSym); toast('Claimed ' + sig(f, 3) + ' ' + p.quoteSym); },
+  async add(pos) { const p = poolOf(pos), bal = DB.bal[p.quoteSym] || 0; const v = await ask({ title: 'Add funds to ' + pos.pair, field: { label: 'Amount, ' + p.quoteSym, help: `Paper balance: ${sig(bal)} ${p.quoteSym}. Added in the band's current mix.`, check: v => !num(v) ? 'Enter an amount, like 250.' : v > bal ? `You have ${sig(bal)} paper ${p.quoteSym}.` : '' }, ok: 'Add funds' }); if (!v) return; const w = posWorth(pos, p.P), k = v / w, am = amounts(pos.L, pos.a, pos.b, p.P); pos.L *= 1 + k; pos.hx += am.x * k; pos.hy += am.y * k; pos.putIn += v; DB.bal[p.quoteSym] -= v; logEv(pos.id, pos.pair, 'Funds added', sig(v) + ' ' + p.quoteSym); toast('Added ' + sig(v) + ' ' + p.quoteSym); },
+  async edit(pos) {
+    const r = await ask({ title: 'Rules for ' + pos.pair, body: `<label class="field">Width, %<input name="w" inputmode="decimal" value="${pos.w}"></label><label class="field">Wait before moving<select name="delay">${[0, 5, 15, 60, 240, 1440].map(m => `<option value="${m}" ${pos.delay === m ? 'selected' : ''}>${dur(m)}</option>`).join('')}</select></label><label class="check"><input type="checkbox" name="auto" ${pos.auto ? 'checked' : ''}> Let the keeper move the band</label><label class="check"><input type="checkbox" name="compound" ${pos.compound ? 'checked' : ''}> Add earned fees back at each move</label><label class="field">Stop price, optional<input name="stop" inputmode="decimal" value="${pos.stop || ''}" placeholder="no stop"></label><p class="help">A new width applies at the next move. It does not move the band now.</p>`, ok: 'Save rules' });
+    if (!r) return; const w = +r.w; if (!(w >= .2 && w <= 100)) return toast('Width must be between 0.2% and 100%. Nothing was saved.', true);
+    const stop = r.stop === '' ? null : +r.stop; if (stop != null && !(stop > 0 && stop < pos.a)) return toast('A stop sits under the band. Nothing was saved.', true);
+    Object.assign(pos, { w, delay: +r.delay, auto: !!r.auto, compound: !!r.compound, stop }); logEv(pos.id, pos.pair, 'Rules changed', `${w}% wide, ${pos.auto ? 'moves after ' + dur(pos.delay) : 'manual'}`); toast('Rules saved');
+  },
+  async close(pos) { const p = poolOf(pos), out = posWorth(pos, p.P) + posFees(pos, p.P); if (await ask({ title: 'Close ' + pos.pair + '?', body: `<p>The position and its unclaimed fees return to your paper balance as about <b>${sig(out)} ${esc(p.quoteSym)}</b>, counted at the pool price.</p>`, ok: 'Close position', danger: true })) { closePos(pos, 'Closed by you'); toast('Position closed'); } },
+  csv() { const rows = [['time', 'pool', 'event', 'detail'], ...DB.log.map(l => [new Date(l.t).toISOString(), l.pair || '', l.what, l.detail || ''])]; const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([rows.map(r => r.map(c => '"' + String(c).replace(/"/g, '""') + '"').join(',')).join('\n')], { type: 'text/csv' })); a.download = 'loxley-activity.csv'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); },
+  async reset() { if (await ask({ title: 'Reset the paper account?', body: '<p>All paper positions, balances and activity in this browser are erased and the starting balances return. This cannot be undone.</p>', ok: 'Reset account', danger: true })) { const keep = { custom: DB.custom, rpc: DB.rpc }; DB = Object.assign(fresh(), keep); toast('Paper account reset'); } },
+  retry() { location.reload(); },
+  async rpc() { const m = $('modal'); m.hidden = false; m.innerHTML = `<form class="glass dialog"><h2>RPC endpoint</h2><label class="field">Robinhood Chain RPC URL<input name="u" value="${esc(rpcUrl())}" spellcheck="false"></label><p class="help">Saved in this browser. Leave empty for the public endpoint.</p><div class="acts end"><button type="button" class="btn light" data-x>Cancel</button><button class="btn dark">Save and reload</button></div></form>`; const f = m.firstChild; f.u.focus(); f.querySelector('[data-x]').onclick = () => { m.hidden = true; }; f.onsubmit = e => { e.preventDefault(); const u = f.u.value.trim(); if (u && !/^https:\/\//.test(u)) return toast('The URL must start with https://', true); DB.rpc = u === CFG.rpcDefault ? '' : u; save(); location.reload(); }; },
+};
+
+/* ---------- events ---------- */
+document.addEventListener('click', async e => {
+  const b = e.target.closest('[data-act]');
+  if (b) { e.preventDefault(); if (b.getAttribute('aria-disabled') === 'true' && b.dataset.act !== 'move') return; const card = b.closest('[data-pos]'), pos = card && DB.positions.find(x => x.id === +card.dataset.pos); if (card && !pos) return; await ACT[b.dataset.act](pos); save(); if (document.body.dataset.view === 'dashboard') route(); return; }
+  const band = e.target.closest('[data-band]'); if (band) { S.form.w = +band.dataset.band; S.form.delay = +band.dataset.delay; return route(); }
+  const j = e.target.closest('[data-jump]'); if (j) { e.preventDefault(); return $(j.dataset.jump)?.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' }); }
+  const row = e.target.closest('tr[data-go]'); if (row && !e.target.closest('a,button')) location.hash = row.dataset.go;
+  if (e.target.closest('#walletBtn')) connect();
+  if (e.target.closest('#menuBtn')) { const o = $('links').classList.toggle('open'); $('menuBtn').setAttribute('aria-expanded', o); } else $('links').classList.remove('open');
 });
-function openSettings() { $('setRpc').value = S.rpc; $('setLogos').checked = S.logos; $('setNotif').checked = S.notif; $('settings').hidden = false; }
+let deb;
 document.addEventListener('input', e => {
   const t = e.target;
-  if (t.id === 'amtIn') { if (S.tk) S.tk.exact = null; updateQuote(); }
-  if (t.id === 'searchInput') searchResults();
-  if (t.dataset.ts) { S.presets[TS.pre][TS.side][t.dataset.ts] = t.value.trim().replace(',', '.'); savePrefs(); }
-  if (t.dataset.cq) { S.cols[t.dataset.cq].q = t.value; render(); }
-  if (t.dataset.camt) { const v = num(t.value); S.cols[t.dataset.camt].amt = v > 0 ? v : 0; saveCols(); render(); }
-  if (t.id === 'mkQ' || t.id === 'mkLiq') renderMarkets();
+  if (t.id === 'heroW') { S.heroW = +t.value; const p = S.pools.get(CFG.pools[0][0]) || [...S.pools.values()][0]; $('heroCard').innerHTML = heroCard(p); $('heroW').focus(); return; }
+  if (t.id === 'q') { S.q = t.value; clearTimeout(deb); deb = setTimeout(() => { route(); const q = $('q'); q.focus(); q.setSelectionRange(q.value.length, q.value.length); }, 180); return; }
+  if (t.form?.id === 'dep') {
+    const F = S.form; F.touched = true;
+    if (t.name === 'w') { const v = +t.value; if (!(v >= .2 && v <= 100)) return; F.w = v; }
+    else if (t.name === 'delay') F.delay = +t.value; else if (t.type === 'checkbox') F[t.name] = t.checked; else F[t.name] = t.value.trim();
+    clearTimeout(deb); deb = setTimeout(route, t.type === 'checkbox' || t.tagName === 'SELECT' ? 0 : 450);
+  }
 });
-document.addEventListener('change', e => { if (e.target.id === 'mkDex') renderMarkets(); });
-document.addEventListener('keydown', e => {
-  if (e.key === '/' && !/INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName)) { e.preventDefault(); $('searchInput').focus(); }
-  if (e.key === 'Escape') { document.querySelectorAll('.modal').forEach(m => { m.hidden = true; }); closeMenus(); $('searchResults').hidden = true; document.activeElement.blur(); }
+document.addEventListener('submit', async e => {
+  const f = e.target;
+  if (f.id === 'dep') {
+    e.preventDefault(); const p = S.pools.get(S.form.pool), F = S.form; F.touched = true; clearTimeout(deb);
+    const V0 = +F.amount, { a } = edges(p.P, F.w);
+    if (!(V0 > 0) || V0 > (DB.bal[p.quoteSym] || 0) || (F.stop !== '' && !(+F.stop > 0 && +F.stop < a))) { route(); return toast('Check the amount and the stop price, then try again.', true); }
+    openPos(p, V0, { w: F.w, delay: F.delay, auto: F.auto, compound: F.compound, stop: F.stop === '' ? null : +F.stop });
+    S.form = null; toast('Paper position opened'); location.hash = '#/dashboard';
+  }
+  if (f.id === 'addPool') {
+    e.preventDefault(); const a = lc(f.addr.value.trim());
+    if (!isAddr(a)) return toast('That is not a pool address. It starts with 0x and has 40 more characters.', true);
+    if (S.pools.has(a)) { location.hash = '#/pool/' + a; return; }
+    if (!S.live) return toast('Pools can be added once the chain answers.', true);
+    const btn = f.querySelector('button'); btn.textContent = 'Reading the pool…';
+    try { const [p] = await readPools([a]); if (!p) throw 0; S.pools.set(a, p); await refreshChain(); await measureRates().catch(() => { }); DB.custom.push(a); save(); toast('Pool added'); location.hash = '#/pool/' + a; }
+    catch { btn.textContent = 'Add pool'; toast('No Uniswap V3 pool trading against USDG or WETH answers at that address.', true); }
+  }
 });
-$('searchForm').addEventListener('submit', e => {
-  e.preventDefault(); const v = $('searchInput').value.trim(), first = $('searchResults').querySelector('a[href]');
-  if (isAddr(v)) location.hash = '#t/' + lc(v); else if (first) location.hash = first.getAttribute('href'); else return toast('No token found. Paste a token address (0x…).', true);
-  $('searchInput').value = ''; $('searchResults').hidden = true; $('searchInput').blur();
-});
-$('trackForm').addEventListener('submit', e => {
-  e.preventDefault(); const a = $('trackAddr').value.trim();
-  if (!isAddr(a)) return toast('That is not a valid wallet address.', true);
-  if (!S.wallets.some(w => w.a === lc(a))) S.wallets.push({ a: lc(a), name: clean($('trackName').value, 24) });
-  store('m98wallets', S.wallets); $('trackAddr').value = $('trackName').value = ''; render();
-});
-document.querySelectorAll('.cards').forEach(box => {
-  const tag = box.parentElement.querySelector('.paused');
-  box.addEventListener('mouseenter', () => { box._hover = true; tag.hidden = false; });
-  box.addEventListener('mouseleave', () => { box._hover = false; tag.hidden = true; render(); });
-});
-window.addEventListener('hashchange', route);
-if (window.ethereum?.on) ethereum.on('accountsChanged', a => setAccount(a[0] || null));
-
-loadPrefs(); route(); poll();
-if (window.ethereum && load('m98conn', 0)) ethereum.request({ method: 'eth_accounts' }).then(a => { if (a[0]) setAccount(a[0]); }).catch(() => { });
-setInterval(poll, 4000);
-setInterval(render, 1000);
-setInterval(loadEthUsd, 30000);
-setInterval(() => { if (S.tk?.L && !document.hidden) loadParams(); }, 8000);
+window.addEventListener('hashchange', () => { route(); window.scrollTo(0, 0); $('view').focus({ preventScroll: true }); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden && S.ready) poll(); });
+$('view').innerHTML = '<section class="wrap page"><p class="loading">Reading Robinhood Chain…</p></section>';
+boot();

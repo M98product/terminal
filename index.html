@@ -2,174 +2,63 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>M98 Terminal — Robinhood Chain</title>
-<meta name="description" content="Non-custodial trading terminal for Robinhood Chain tokens (Pons launchpad). All data is read straight from the chain over RPC.">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23f2f3f5'/%3E%3Cpath d='M7 23V9l9 9 9-9v14' fill='none' stroke='%2306070b' stroke-width='3.4' stroke-linejoin='round' stroke-linecap='round'/%3E%3C/svg%3E">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#e9e0ec">
+<title>Loxley — Automated liquidity for Robinhood Chain</title>
+<meta name="description" content="Loxley places your liquidity in a price band on Robinhood Chain and a keeper moves the band when the price leaves it. Paper mode: live chain data, no real funds.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2328252d'/%3E%3Cpath d='M12 5.5C21 9 21 23 12 26.5' fill='none' stroke='%23f4eef5' stroke-width='2.6' stroke-linecap='round'/%3E%3Cpath d='M12 5.5v21' stroke='%23f4eef5' stroke-width='1.3'/%3E%3Cpath d='M6 16h19m-4.2-3.6L25 16l-4.2 3.6' fill='none' stroke='%238fc7a2' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Newsreader:opsz,wght@6..72,400;6..72,500;6..72,600&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="styles.css">
 </head>
 <body>
+<div class="sky" aria-hidden="true"></div>
+
 <header class="top">
-  <a class="brand" href="#pulse" aria-label="M98 Terminal">
-    <svg viewBox="0 0 32 32" width="24" height="24" aria-hidden="true"><rect width="32" height="32" rx="7" fill="#f2f3f5"/><path d="M7 23V9l9 9 9-9v14" fill="none" stroke="#06070b" stroke-width="3.4" stroke-linejoin="round" stroke-linecap="round"/></svg>
-    <b>M98</b>
-  </a>
-  <nav class="nav">
-    <a href="#markets" data-nav="markets">Discover</a>
-    <a href="#pulse" data-nav="pulse">Pulse</a>
-    <a href="#track" data-nav="track">Trackers</a>
-    <a href="#portfolio" data-nav="portfolio">Portfolio</a>
+  <nav class="wrap nav" aria-label="Main">
+    <a class="brand" href="#/" aria-label="Loxley home">
+      <svg class="mark" viewBox="0 0 32 32" width="34" height="34" aria-hidden="true">
+        <rect width="32" height="32" rx="8" fill="#28252d"/>
+        <path d="M12 5.5C21 9 21 23 12 26.5" fill="none" stroke="#f4eef5" stroke-width="2.6" stroke-linecap="round"/>
+        <path d="M12 5.5v21" stroke="#f4eef5" stroke-width="1.3"/>
+        <path d="M6 16h19m-4.2-3.6L25 16l-4.2 3.6" fill="none" stroke="#8fc7a2" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+      <span>loxley</span>
+    </a>
+    <div class="links" id="links">
+      <a href="#/pools" data-nav="pools">Pools</a>
+      <a href="#/dashboard" data-nav="dashboard">Dashboard</a>
+      <a href="#/docs" data-nav="docs">Docs</a>
+    </div>
+    <div class="right">
+      <span class="chain" id="chain" title="Where the numbers on this page come from"><i></i><span id="chainTxt">Connecting</span></span>
+      <a class="pill paper" href="#/docs" title="Positions are simulated in this browser. No real funds move.">Paper mode</a>
+      <button class="btn ghost" id="walletBtn" type="button">Connect wallet</button>
+      <button class="menu" id="menuBtn" type="button" aria-label="Menu" aria-expanded="false" aria-controls="links"><span></span><span></span></button>
+    </div>
   </nav>
-  <div class="spacer"></div>
-  <form class="search" id="searchForm">
-    <span class="i" data-i="search"></span>
-    <input id="searchInput" placeholder="Search by token or address" autocomplete="off" spellcheck="false">
-    <kbd>/</kbd>
-    <div class="results" id="searchResults" hidden></div>
-  </form>
-  <div class="acct" id="acct"></div>
 </header>
 
-<div class="strip">
-  <div class="modes" id="stripModes">
-    <button data-strip="watch" title="Watchlist"><span class="i" data-i="star"></span></button>
-    <button data-strip="pos" title="Open positions"><span class="i" data-i="chart"></span></button>
-    <button data-strip="recent" title="Recently viewed"><span class="i" data-i="history"></span></button>
-  </div>
-  <div class="chipsrow" id="stripItems"></div>
-</div>
+<div class="notice" id="notice" hidden></div>
+<main id="view" tabindex="-1"></main>
 
-<main id="view-pulse" class="view">
-  <div class="cols">
-    <section class="col" data-col="new">
-      <header><h2>New</h2><span class="paused" hidden>Paused</span><div class="ctl" data-ctl="new"></div></header>
-      <div class="cards" id="colNew"><div class="empty">Reading the chain…</div></div>
-    </section>
-    <section class="col" data-col="hot">
-      <header><h2>Final Stretch</h2><span class="paused" hidden>Paused</span><div class="ctl" data-ctl="hot"></div></header>
-      <div class="cards" id="colHot"><div class="empty">Reading the chain…</div></div>
-    </section>
-    <section class="col" data-col="grad">
-      <header><h2>Migrated</h2><span class="paused" hidden>Paused</span><div class="ctl" data-ctl="grad"></div></header>
-      <div class="cards" id="colGrad"><div class="empty">Reading the chain…</div></div>
-    </section>
-  </div>
-</main>
-
-<main id="view-markets" class="view page" hidden>
-  <div class="toolbar">
-    <h1>Discover</h1><span class="muted">Robinhood Chain pools by 24h volume · data from DexPaprika</span>
-    <div class="spacer"></div>
-    <input class="field" id="mkQ" placeholder="Search symbol">
-    <input class="field sm" id="mkLiq" inputmode="decimal" placeholder="Min liquidity $">
-    <select class="field" id="mkDex"><option value="">All DEXes</option></select>
-  </div>
-  <div class="tablewrap"><table class="tbl" id="marketsTbl">
-    <thead><tr><th>Pair</th><th>DEX</th><th class="r">Price</th><th class="r">5m</th><th class="r">1h</th><th class="r">24h</th><th class="r">Volume 24h</th><th class="r">Liquidity</th><th class="r">Txns 24h</th></tr></thead>
-    <tbody><tr><td colspan="9" class="empty">Loading…</td></tr></tbody>
-  </table></div>
-</main>
-
-<main id="view-track" class="view page" hidden>
-  <div class="toolbar"><h1>Trackers</h1><span class="muted">Your watchlist and the wallets you follow — stored in this browser</span></div>
-  <div class="two">
-    <div class="tablewrap">
-      <div class="tablehead"><h2>Watchlist</h2><small>star a token to add it</small></div>
-      <table class="tbl"><thead><tr><th>Token</th><th class="r">Market cap</th><th class="r">Curve</th><th class="r">Txns</th><th></th></tr></thead><tbody id="favTbl"></tbody></table>
+<footer class="foot">
+  <div class="wrap footgrid">
+    <div>
+      <a class="brand small" href="#/"><span>loxley</span></a>
+      <p>Automated liquidity for Robinhood Chain (chain 4663). An independent project, not affiliated with Robinhood Markets, Inc.</p>
     </div>
-    <div class="tablewrap">
-      <div class="tablehead"><h2>Wallets</h2>
-        <form id="trackForm" class="inline"><input class="field" id="trackAddr" placeholder="0x… wallet address" spellcheck="false"><input class="field sm" id="trackName" placeholder="Label" maxlength="24"><button class="btn">Add wallet</button></form>
-      </div>
-      <div id="trackList" class="chips"></div>
-      <table class="tbl"><thead><tr><th>Age</th><th>Wallet</th><th>Side</th><th>Token</th><th class="r">Amount</th></tr></thead><tbody id="trackTbl"></tbody></table>
+    <div class="footlinks">
+      <a href="#/pools">Pools</a><a href="#/dashboard">Dashboard</a><a href="#/docs">Docs</a>
+      <a href="https://github.com/M98product/terminal" target="_blank" rel="noopener noreferrer">GitHub</a>
     </div>
+    <p class="fine">Paper mode. Prices, pool depth and gas are read from the chain; positions, the keeper and the gas tank are simulated in your browser. Nothing here is financial advice.</p>
   </div>
-</main>
-
-<main id="view-portfolio" class="view page" hidden>
-  <div class="toolbar"><h1>Portfolio</h1><span class="muted">Positions on Pons curves, rebuilt from your on-chain trades</span><div class="spacer"></div><button class="btn" id="pfRefresh">Refresh</button></div>
-  <div class="kpis" id="pfKpis"></div>
-  <div class="tablewrap"><table class="tbl">
-    <thead><tr><th>Token</th><th class="r">Balance</th><th class="r">Value</th><th class="r">Bought</th><th class="r">Sold</th><th class="r">PnL</th><th></th></tr></thead>
-    <tbody id="pfTbl"></tbody>
-  </table></div>
-</main>
-
-<main id="view-token" class="view" hidden>
-  <div class="tk-main">
-    <div class="tk-head" id="tkHead"></div>
-    <div class="tk-chart">
-      <div class="cbar" id="cbar"></div>
-      <div class="cwrap"><div class="legend" id="legend"></div><div id="chart"></div><div class="chart-note" id="chartNote"></div></div>
-    </div>
-    <div class="tk-bottom">
-      <div class="btabs" id="btabs"></div>
-      <div class="tk-trades"><table class="tbl"><thead id="tkTh"></thead><tbody id="tkTrades"></tbody></table></div>
-    </div>
-  </div>
-  <aside class="tk-side">
-    <div class="volbox" id="volBox"></div>
-    <div class="panel" id="tradePanel"></div>
-    <div class="panel" id="posPanel" hidden></div>
-    <div class="panel" id="infoPanel"></div>
-  </aside>
-</main>
-
-<footer class="bar">
-  <button class="ic" id="settingsBtn" title="Settings"><span class="i" data-i="gear"></span></button>
-  <a class="ic" href="#portfolio"><span class="i" data-i="wallet"></span>Portfolio</a>
-  <a class="ic" href="#track"><span class="i" data-i="star"></span>Trackers</a>
-  <span class="sep"></span>
-  <span class="q" title="ETH price, read on-chain from the WETH/USDG pool"><span class="i" data-i="eth"></span><b id="ethUsd">—</b></span>
-  <span class="q" title="Gas price"><span class="i" data-i="gas"></span><b id="gasTxt">—</b></span>
-  <div class="spacer"></div>
-  <span class="status" id="rpcPill"><i></i><span id="rpcTxt">Connecting…</span></span>
-  <a class="ic" href="https://github.com/M98product/terminal#readme" target="_blank" rel="noopener">Docs</a>
-  <span class="ic muted" title="Experimental, non-custodial interface: you sign every transaction in your own wallet. Not affiliated with Robinhood Markets, Inc. or Pons Labs. Memecoins are extremely risky.">Risk notice</span>
 </footer>
 
-<div class="modal" id="settings" hidden>
-  <div class="sheet">
-    <h3>Settings</h3>
-    <label>RPC URL<input id="setRpc" spellcheck="false"></label>
-    <label class="chk"><input id="setLogos" type="checkbox"> Show token logos (loaded from the URL set by each token's creator)</label>
-    <label class="chk"><input id="setNotif" type="checkbox"> Pop-up alert when a tracked wallet trades</label>
-    <p class="muted">The public RPC is rate-limited; for heavy use, paste a provider URL (Chainstack, Alchemy…). Experimental, non-custodial interface: you sign every transaction in your own wallet. Not affiliated with Robinhood Markets, Inc. or Pons Labs.</p>
-    <div class="row"><button class="btn ghost" data-close>Cancel</button><button class="btn primary" id="setSave">Save</button></div>
-  </div>
-</div>
-
-<div class="modal" id="filters" hidden>
-  <div class="sheet">
-    <h3>Filters</h3>
-    <div class="seg" id="fTabs"></div>
-    <div class="fgrid" id="fBody"></div>
-    <div class="row"><button class="btn ghost" id="fReset">Reset</button><div class="spacer"></div><button class="btn ghost" data-close>Close</button><button class="btn primary" id="fApply">Apply</button></div>
-  </div>
-</div>
-
-<div class="modal" id="tset" hidden>
-  <div class="sheet ts">
-    <div class="sh"><h3>Trading Settings</h3><button class="icb" data-close title="Close">✕</button></div>
-    <div class="seg" id="tsPre"></div>
-    <div class="seg" id="tsSide"></div>
-    <div id="tsBody"></div>
-    <button class="btn block" id="tsDone">Done</button>
-  </div>
-</div>
-
-<div class="modal" id="notes" hidden>
-  <div class="sheet">
-    <h3>Notifications</h3>
-    <div id="notesBody"></div>
-    <div class="row"><button class="btn ghost" id="notesClear">Clear all</button><div class="spacer"></div><button class="btn" data-close>Close</button></div>
-  </div>
-</div>
-
-<div class="toasts" id="toasts"></div>
+<div class="toasts" id="toasts" aria-live="polite"></div>
+<div class="modal" id="modal" hidden></div>
 
 <script src="vendor/lightweight-charts.standalone.production.js"></script>
 <script src="app.js"></script>
