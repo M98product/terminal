@@ -338,7 +338,7 @@ V.home = () => {
   const p = S.pools.get(CFG.pools[0][0]) || [...S.pools.values()][0];
   return `
 <section class="hero">
-  <img class="statue" src="assets/statue.webp" alt="" width="1000" height="1375">
+  <img class="statue" src="assets/robin.webp" alt="Marble statue of Robin Hood seated on a rock, bow in hand" width="1152" height="1366">
   <div class="wrap herogrid">
     <div class="herocopy">
       <h1>Liquidity that keeps its aim.</h1>

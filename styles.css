@@ -49,10 +49,11 @@ small{font-size:12px;color:var(--dim);font-weight:400}
 .glass{background:linear-gradient(180deg,#fffffff2,#fffbfdde);border:1px solid #fff;border-radius:var(--r);box-shadow:var(--shadow);backdrop-filter:blur(10px)}
 
 /* home */
-.hero{position:relative;overflow:hidden;padding:44px 0 90px}
-.statue{position:absolute;right:calc(50% - 500px);top:-24px;height:min(900px,116%);width:auto;opacity:.5;filter:saturate(.6) brightness(1.08);pointer-events:none;user-select:none;-webkit-mask-image:linear-gradient(180deg,#000 70%,transparent 99%);mask-image:linear-gradient(180deg,#000 70%,transparent 99%)}
-.herogrid{position:relative;display:grid;grid-template-columns:minmax(0,1.15fr) minmax(320px,400px);gap:56px;align-items:end;min-height:560px}
-.herocopy{align-self:center;padding-bottom:30px}
+.hero{position:relative;overflow:hidden;padding:30px 0 0}
+.statue{position:absolute;right:calc(50% - 640px);bottom:0;height:min(900px,calc(100% - 6px));width:auto;opacity:.82;pointer-events:none;user-select:none}
+.herogrid{position:relative;display:grid;grid-template-columns:minmax(0,1fr) 372px;gap:40px;align-items:end;min-height:800px;padding-bottom:64px}
+.herogrid .herocard{margin-right:230px;margin-left:-230px}
+.herocopy{align-self:center;padding-bottom:120px}
 .hero h1{font-size:clamp(46px,6.6vw,88px);letter-spacing:-.035em;line-height:.98;max-width:7.4em}
 .lede{font-size:18px;line-height:1.55;color:#4c4455;max-width:33em;margin-top:22px}
 .cta{display:flex;gap:12px;flex-wrap:wrap;margin-top:30px}
@@ -167,8 +168,9 @@ legend{font-size:13px;font-weight:500;color:#4c4455;margin-bottom:6px;padding:0}
 .dialog{width:min(440px,100%);padding:26px;display:grid;gap:10px;background:#fff}
 .dialog h2{font-size:25px}.dbody{display:grid;gap:10px;color:#4c4455}
 
+@media (max-width:1240px){.herogrid .herocard{margin-right:0;margin-left:0}.statue{right:-60px}}
 @media (max-width:980px){
-  .herogrid{grid-template-columns:1fr;min-height:0;gap:34px}.statue{opacity:.26;right:-150px;top:20px;height:620px}
+  .herogrid{grid-template-columns:1fr;min-height:0;gap:34px;padding-bottom:48px}.herogrid .herocard{margin:300px 0 0}.herocopy{padding-bottom:0}.statue{right:-70px;bottom:auto;top:330px;height:640px;opacity:.8}
   .poolgrid{grid-template-columns:1fr}.deposit{position:static}
   .steps ol,.facts{grid-template-columns:1fr}.docs{grid-template-columns:1fr;gap:20px}.docs aside nav{position:static;display:flex;flex-wrap:wrap}
   .addpool{grid-template-columns:1fr}.simgrid{grid-template-columns:repeat(2,1fr)}.simgrid .lead{grid-column:1/-1}
