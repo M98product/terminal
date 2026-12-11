@@ -186,6 +186,7 @@ async function measureRates() {                 // fee growth a day ago → toda
   if (!ps.length || !S.block) return;
   let spb = 0.25;
   try { const [n, o] = await batch([['eth_getBlockByNumber', ['latest', false]], ['eth_getBlockByNumber', ['0x' + Math.max(1, S.block - 20000).toString(16), false]]]); const dt = parseInt(n.timestamp, 16) - parseInt(o.timestamp, 16); if (dt > 0) spb = dt / (parseInt(n.number, 16) - parseInt(o.number, 16)); } catch { }
+  S.spb = spb;
   for (const hours of [24, 6, 1]) {
     const back = Math.round(hours * 3600 / spb), tag = '0x' + Math.max(1, S.block - back).toString(16);
     let r; try { r = await batch(ps.flatMap(p => [call(p.id, SEL.fg0, tag), call(p.id, SEL.fg1, tag)])); } catch { continue; }
@@ -237,26 +238,43 @@ async function poll() {
 }
 
 /* ---------- price history (optional service) ---------- */
+/* past prices read from the pool itself: its price at evenly spaced past blocks */
+async function chainHistory(p) {
+  if (!S.block) return null;
+  if (!S.spb) { try { const [n, o] = await batch([['eth_getBlockByNumber', ['latest', false]], ['eth_getBlockByNumber', ['0x' + Math.max(1, S.block - 20000).toString(16), false]]]); S.spb = (parseInt(n.timestamp, 16) - parseInt(o.timestamp, 16)) / (parseInt(n.number, 16) - parseInt(o.number, 16)); } catch { } }
+  const spb = S.spb > 0 ? S.spb : .25, now = Math.floor(Date.now() / 1000);
+  for (const [hours, n] of [[168, 168], [48, 96], [12, 72], [2, 60]]) {
+    const step = hours * 3600 / n, blk = k => Math.max(1, S.block - Math.round(k * step / spb)); let r;
+    try { r = await batch(Array.from({ length: n }, (_, i) => call(p.id, SEL.slot0, '0x' + blk(n - i).toString(16)))); } catch { continue; }
+    const pts = []; r.forEach((x, i) => { if (!okWord(x)) return; const p01 = sqrtToPrice(W(x, 0), p.t0.dec, p.t1.dec); if (p01 > 0 && isFinite(p01)) pts.push({ time: Math.floor((now - (n - i) * step) / 60) * 60, v: p.quoteIs1 ? p01 : 1 / p01 }); });
+    if (pts.length < n * .7) continue;
+    pts.push({ time: Math.floor(now / 60) * 60, v: p.P });
+    const c = []; for (let i = 1; i < pts.length; i++) { const o = pts[i - 1].v, cl = pts[i].v; if (pts[i].time > pts[i - 1].time) c.push({ time: pts[i].time, open: o, high: Math.max(o, cl), low: Math.min(o, cl), close: cl }); }
+    return c;
+  }
+  return null;
+}
 async function loadHistory(p) {
   if (p.candles || p.histTried) return; p.histTried = true;
-  if (!p.sample) {
-    for (const q of ['start=' + new Date(Date.now() - 15 * 864e5).toISOString().slice(0, 10) + '&interval=1h&limit=366', 'start=-24h&interval=5m&limit=288']) {
-      try {
-        const r = await fetch(`${CFG.dexApi}/pools/${p.id}/ohlcv?${q}`); if (!r.ok) continue;
-        const j = await r.json();
-        let c = (Array.isArray(j) ? j : []).map(c => ({ time: Math.floor(Date.parse(c.time_open) / 1000), open: +c.open, high: +c.high, low: +c.low, close: +c.close })).filter(c => c.time && c.close > 0 && c.open > 0).sort((a, b) => a.time - b.time);
-        if (c.length < 12) continue;
-        const last = c[c.length - 1].close, near = (a, b) => Math.abs(a / b - 1) < .08;
-        if (!near(last, p.P) && near(1 / last, p.P)) c = c.map(k => ({ time: k.time, open: 1 / k.open, high: 1 / k.low, low: 1 / k.high, close: 1 / k.close }));
-        const f = p.P / c[c.length - 1].close;                       // express history in this pool's price
-        p.candles = c.map(k => ({ time: k.time, open: k.open * f, high: k.high * f, low: k.low * f, close: k.close * f })); p.hist = 'real'; return;
-      } catch { }
-    }
+  if (p.sample) { p.candles = synthCandles(p.P, .03, parseInt(p.id.slice(2, 8), 16)); p.hist = 'sample'; return; }
+  const own = await chainHistory(p).catch(() => null);
+  if (own && own.length >= 12) { p.candles = own; p.hist = 'chain'; return; }
+  for (const q of ['start=' + new Date(Date.now() - 15 * 864e5).toISOString().slice(0, 10) + '&interval=1h&limit=366', 'start=-24h&interval=5m&limit=288']) {
+    try {
+      const r = await fetch(`${CFG.dexApi}/pools/${p.id}/ohlcv?${q}`); if (!r.ok) continue;
+      const j = await r.json();
+      let c = (Array.isArray(j) ? j : []).map(c => ({ time: Math.floor(Date.parse(c.time_open) / 1000), open: +c.open, high: +c.high, low: +c.low, close: +c.close })).filter(c => c.time && c.close > 0 && c.open > 0).sort((a, b) => a.time - b.time);
+      if (c.length < 12) continue;
+      const last = c[c.length - 1].close, near = (a, b) => Math.abs(a / b - 1) < .08;
+      if (!near(last, p.P) && near(1 / last, p.P)) c = c.map(k => ({ time: k.time, open: 1 / k.open, high: 1 / k.low, low: 1 / k.high, close: 1 / k.close }));
+      const f = p.P / c[c.length - 1].close;
+      p.candles = c.map(k => ({ time: k.time, open: k.open * f, high: k.high * f, low: k.low * f, close: k.close * f })); p.hist = 'real'; return;
+    } catch { }
   }
-  p.candles = synthCandles(p.P, p.quoteSym === 'USDG' && p.baseSym !== 'WETH' ? .02 : .035, parseInt(p.id.slice(2, 8), 16)); p.hist = 'synthetic';
+  p.candles = []; p.hist = 'none'; setTimeout(() => { p.histTried = false; p.candles = null; }, 60000);   // nothing invented: the page says so and tries again later
 }
 const dailyVol = c => { if (!c || c.length < 8) return .03; const dt = (c[c.length - 1].time - c[0].time) / (c.length - 1); let s = 0; for (let i = 1; i < c.length; i++) s += Math.log(c[i].close / c[i - 1].close) ** 2; return Math.sqrt(s / (c.length - 1) * 86400 / dt); };
-function bandsFor(p) { const v = dailyVol(p.candles) * 100, r = x => clamp(+(x < 3 ? x.toFixed(1) : Math.round(x)), .4, 80); return [{ k: 'Tight', w: r(v * 1.5), d: 15 }, { k: 'Balanced', w: r(v * 3.5), d: 60 }, { k: 'Wide', w: r(v * 8), d: 240 }]; }
+function bandsFor(p) { if (!p.candles || p.candles.length < 12) return [{ k: 'Tight', w: 2, d: 15 }, { k: 'Balanced', w: 6, d: 60 }, { k: 'Wide', w: 15, d: 240 }]; const v = dailyVol(p.candles) * 100, r = x => clamp(+(x < 3 ? x.toFixed(1) : Math.round(x)), .4, 80); return [{ k: 'Tight', w: r(v * 1.5), d: 15 }, { k: 'Balanced', w: r(v * 3.5), d: 60 }, { k: 'Wide', w: r(v * 8), d: 240 }]; }
 
 /* ---------- concentrated-liquidity maths (base x, quote y, price P = quote per base) ---------- */
 const edges = (P, w) => ({ a: P / (1 + w / 200), b: P * (1 + w / 200) });
@@ -337,12 +355,14 @@ const WALLETS = new Map();
 window.addEventListener('eip6963:announceProvider', e => { const d = e.detail; if (d?.info?.uuid && d.provider) WALLETS.set(d.info.uuid, d); });
 window.dispatchEvent(new Event('eip6963:requestProvider'));
 const eth = () => S.eth || window.ethereum || null;
-const walletIcon = i => typeof i === 'string' && /^data:image\/(png|svg\+xml|jpeg|webp|gif);/.test(i) ? i : '';
+const walletIcon = i => typeof i === 'string' && /^data:image\/(png|svg\+xml|jpeg|jpg|webp|gif)[;,]/i.test(i.trim()) ? i.trim() : '';
+const ANON = '<svg class="av" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="12" fill="#d9d3de"/><circle cx="12" cy="9.300" r="4.100" fill="#fff"/><path d="M4.300 20.600a7.900 7.900 0 0 1 15.400 0A11.900 11.900 0 0 1 12 24a11.900 11.900 0 0 1-7.700-3.400Z" fill="#fff"/></svg>';
+const WGLYPH = '<svg viewBox="0 0 32 32" width="32" height="32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#ece4ee"/><rect x="7" y="10" width="18" height="13" rx="3" fill="none" stroke="#6d5a7c" stroke-width="1.800"/><circle cx="20.500" cy="16.500" r="1.500" fill="#6d5a7c"/></svg>';
 function useWallet(d) {
   S.eth = d.provider; S.wallet = d.info || null; DB.wallet = d.info?.rdns || ''; DB.off = false; save();
   if (S.eth.on && !S.eth.__lox) { S.eth.__lox = true;
     S.eth.on('accountsChanged', async a => { S.account = a?.[0] || null; S.ethBal = null; Live.st.pos = []; Live.st.loaded = false; if (S.account) await afterConnect(); paintChrome(); route(); });
-    S.eth.on('chainChanged', () => { paintChrome(); }); }
+    S.eth.on('chainChanged', async () => { await checkNet(); paintChrome(); route(); }); }
 }
 async function pickWallet() {
   window.dispatchEvent(new Event('eip6963:requestProvider')); await new Promise(r => setTimeout(r, 120));
@@ -351,7 +371,7 @@ async function pickWallet() {
   if (list.length === 1) return list[0];
   return new Promise(res => {
     const m = $('modal'); m.hidden = false;
-    m.innerHTML = `<div class="glass dialog" role="dialog" aria-modal="true" aria-label="Choose a wallet"><h2>Choose a wallet</h2><div class="wallets">${list.map((d, i) => `<button type="button" class="walletopt" data-w="${i}">${walletIcon(d.info.icon) ? `<img src="${walletIcon(d.info.icon)}" alt="" width="32" height="32">` : '<i></i>'}<span>${esc(d.info.name || 'Wallet')}</span></button>`).join('')}</div><div class="acts end"><button type="button" class="btn light" data-x>Cancel</button></div></div>`;
+    m.innerHTML = `<div class="glass dialog" role="dialog" aria-modal="true" aria-label="Choose a wallet"><h2>Choose a wallet</h2><div class="wallets">${list.map((d, i) => `<button type="button" class="walletopt" data-w="${i}">${walletIcon(d.info.icon) ? `<img src="${esc(walletIcon(d.info.icon))}" alt="" width="32" height="32">` : WGLYPH}<span>${esc(d.info.name || 'Wallet')}</span></button>`).join('')}</div><div class="acts end"><button type="button" class="btn light" data-x>Cancel</button></div></div>`;
     const done = v => { m.hidden = true; m.innerHTML = ''; res(v); };
     m.querySelectorAll('[data-w]').forEach(b => b.onclick = () => done(list[+b.dataset.w])); m.querySelector('[data-x]').onclick = () => done(undefined); m.querySelector('[data-w]').focus();
   });
@@ -369,7 +389,9 @@ async function switchChain() {
   catch (e) { if (e.code === 4001) throw e; await eth().request({ method: 'wallet_addEthereumChain', params: [chainParams()] }); }   // unknown chain: wallets disagree on the error code, so offer to add it
   if (!await onChain()) throw new Error('Your wallet is still on another network. Switch it to Robinhood Chain.');
 }
+async function checkNet() { S.netOk = S.account ? await onChain() : true; return S.netOk; }
 async function afterConnect() {
+  await checkNet();
   try { const [b] = await batch([['eth_getBalance', [S.account, 'latest']]]); if (b) S.ethBal = Number(BigInt(b)) / 1e18; } catch { }
   if (Live.on()) await Live.refresh().catch(() => { });
 }
@@ -380,7 +402,8 @@ async function connect() {
   try {
     const acc = await eth().request({ method: 'eth_requestAccounts' }); if (!acc?.[0]) throw new Error('The wallet returned no account.');
     S.account = acc[0]; await afterConnect();
-    try { await switchChain(); toast('Wallet connected on Robinhood Chain.'); } catch (e) { toast(e.code === 4001 ? 'Connected, but your wallet is on another network. Switch it to Robinhood Chain before signing.' : (e.message || 'Connected, but the network could not be switched.'), true); }
+    try { await switchChain(); toast('Wallet connected on Robinhood Chain.'); } catch { }
+    await checkNet();
   } catch (e) { toast(e.code === 4001 ? 'Connection request rejected.' : (e.message || 'Could not connect the wallet.'), true); }
   paintChrome(); route();
 }
@@ -396,8 +419,7 @@ function paintChrome() {
   const c = $('chain'); c.className = 'chain ' + (S.live ? (S.stale ? 'warn' : 'ok') : S.live === false ? 'warn' : '');
   document.body.classList.toggle('paperon', !Live.on());
   $('chainTxt').textContent = S.live ? (S.stale ? 'Chain not answering' : 'ETH ' + usd(S.ethUsd).replace(/\.\d+$/, '') + ' · block ' + S.block.toLocaleString('en-US')) : S.live === false ? 'Sample data' : 'Connecting';
-  const av = a => { const h = parseInt(a.slice(2, 8), 16); return `<i class="av" style="background:conic-gradient(from ${h % 360}deg,hsl(${h % 360} 55% 70%),hsl(${(h >> 8) % 360} 50% 62%),hsl(${(h >> 16) % 360} 60% 78%),hsl(${h % 360} 55% 70%))"></i>`; };
-  $('walletBtn').innerHTML = S.account ? (walletIcon(S.wallet?.icon) ? `<img class="av" src="${walletIcon(S.wallet.icon)}" alt="">` : av(S.account)) + esc(short(S.account) + (S.ethBal != null ? ' · ' + S.ethBal.toFixed(3) + ' ETH' : '')) : 'Connect wallet';
+  $('walletBtn').innerHTML = S.account ? ANON + esc(short(S.account) + (S.ethBal != null ? ' · ' + S.ethBal.toFixed(3) + ' ETH' : '')) : 'Connect wallet';
   const ca = $('caBtn'), tk = CFG.token;
   if (isAddr(tk.ca)) { ca.innerHTML = `${tk.symbol ? '<b>$' + esc(tk.symbol) + '</b> ' : '<b>CA</b> '}<span>${short(tk.ca)}</span>${COPY}`; ca.dataset.copy = tk.ca; ca.title = 'Copy the contract address ' + tk.ca; ca.removeAttribute('aria-disabled'); }
   else { ca.innerHTML = '<b>CA</b> <span>soon</span>'; ca.setAttribute('aria-disabled', 'true'); ca.title = 'The contract address will be listed here once the token exists.'; delete ca.dataset.copy; }
@@ -406,6 +428,7 @@ function paintChrome() {
   const mb = $('modeBtn'); mb.textContent = Live.on() ? 'Practice with paper funds' : DB.mode === 'paper' ? 'Back to real funds' : 'Paper mode is on'; mb.className = 'modelink'; mb.title = Live.on() ? 'Real funds from your wallet. Click to go back to paper mode.' : 'Positions are simulated in this browser. Click to use real funds.';
   const n = $('notice');
   if (S.live === false) { n.hidden = false; n.innerHTML = 'Robinhood Chain did not answer, so these are sample numbers and only paper mode works. <button class="link" data-act="retry">Try again</button> <button class="link" data-act="rpc">Use another RPC</button>'; }
+  else if (S.account && S.netOk === false) { n.hidden = false; n.innerHTML = `${esc(S.wallet?.name || 'Your wallet')} is not on Robinhood Chain, so it cannot sign here. <button class="link" data-act="net">Switch network</button> If it refuses, this wallet does not support Robinhood Chain (Phantom does not): connect MetaMask, Rabby or Brave Wallet instead.`; }
   else if (DB.mode === 'live' && Live.st.ok === false) { n.hidden = false; n.textContent = 'Live mode is off for now: ' + Live.st.why + ' Paper mode is shown instead.'; }
   else n.hidden = true;
   const cf = $('caFoot'); if (cf) { cf.innerHTML = ca.innerHTML; cf.title = ca.title; if (ca.dataset.copy) { cf.dataset.copy = ca.dataset.copy; cf.removeAttribute('aria-disabled'); } else cf.setAttribute('aria-disabled', 'true'); }
@@ -487,7 +510,7 @@ V.pool = (id, qs) => {
   const p = S.pools.get(lc(id)); if (!p) return `<section class="wrap page"><h1>Pool not found</h1><p>This address is not in your list. <a href="#/pools">Back to the pools</a></p></section>`;
   if (!p.candles) { loadHistory(p).then(() => S.route === 'pool/' + p.id && route()); return `<section class="wrap page"><a class="back" href="#/pools">All pools</a><p class="loading">Reading this pool's recent prices…</p></section>`; }
   const F = S.form && S.form.pool === p.id ? S.form : (S.form = { pool: p.id, w: +new URLSearchParams(qs).get('w') || bandsFor(p)[1].w, delay: bandsFor(p)[1].d, auto: true, compound: true, amount: p.quoteSym === 'USDG' ? 1000 : 0.5, stop: '' });
-  const bands = bandsFor(p), { a, b } = edges(p.P, F.w), V0 = +F.amount > 0 ? +F.amount : (p.quoteSym === 'USDG' ? 1000 : 0.5), sim = simulate(p, p.candles, { w: F.w, delay: F.delay, auto: F.auto, V: V0 });
+  const bands = bandsFor(p), { a, b } = edges(p.P, F.w), V0 = +F.amount > 0 ? +F.amount : (p.quoteSym === 'USDG' ? 1000 : 0.5), hasH = p.candles.length >= 12, sim = hasH ? simulate(p, p.candles, { w: F.w, delay: F.delay, auto: F.auto, V: V0 }) : null;
   S.sim = sim; const bal = DB.bal[p.quoteSym] || 0, cost = moveCostEth(), qU = quoteUsd(p);
   const amtErr = !(+F.amount > 0) ? 'Enter an amount, like 250.' : +F.amount > bal ? `You have ${sig(bal)} paper ${p.quoteSym}.` : '';
   const stopErr = F.stop !== '' && !(+F.stop > 0 && +F.stop < a) ? `A stop sits under the band: below ${sig(a)}.` : '';
@@ -497,7 +520,7 @@ V.pool = (id, qs) => {
     <dl class="stats"><div><dt>Depth</dt><dd>${usd(tvlUsd(p))}</dd></div><div><dt>Volume, 24 h</dt><dd>${volUsd(p) == null ? '—' : '≈ ' + usd(volUsd(p))}</dd></div><div><dt>Fee income, yearly rate</dt><dd>${feeApr(p) == null ? '—' : feeApr(p).toFixed(1) + '%'}</dd></div></dl></div>
   <div class="poolgrid">
     <div class="col">
-      <div class="glass panel"><div class="panelhead"><h2>Price and your band</h2><span class="tag">${p.hist === 'real' ? 'Last ' + Math.round(sim.days) + ' days' : p.hist === 'sample' ? 'Sample prices' : 'No price history for this pool: a synthetic path'}</span></div><div class="chart" id="pxChart"></div></div>
+      ${hasH ? `      <div class="glass panel"><div class="panelhead"><h2>Price and your band</h2><span class="tag">${p.hist === 'chain' ? 'Last ' + (sim.days >= 2 ? Math.round(sim.days) + ' days' : Math.round(sim.days * 24) + ' hours') + ', read from the pool' : p.hist === 'real' ? 'Last ' + Math.round(sim.days) + ' days' : 'Sample prices'}</span></div><div class="chart" id="pxChart"></div></div>
       <div class="glass panel"><div class="panelhead"><h2>This band on past prices</h2><span class="tag">${sig(V0)} ${esc(p.quoteSym)} over ${sim.days.toFixed(1)} days</span></div>
         <dl class="simgrid">
           <div class="lead"><dt>Against holding</dt><dd class="${sign(sim.vsHold)}">${pct(sim.vsHold)}</dd><small>${pct(sim.perDay, 3)} a day</small></div>
@@ -509,6 +532,7 @@ V.pool = (id, qs) => {
         <div class="chart short" id="simChart"></div>
         <p class="hint">Dark line: the band with its fees, after gas. Pale line: holding the same tokens. Fees use the pool's fee rate of the last ${p.rateHours || 24} hours for the whole period${feeRate(p) == null ? ' (not readable just now, so fees show as zero)' : ''}. The past does not predict the next week.</p>
       </div>
+    ` : `<div class="glass panel"><h2>Price history</h2><p class="hint">This pool's past prices could not be read just now, so there is no chart and no simulation. Nothing is estimated in their place. The page tries again in a minute; the current price, depth and fees above are live.</p></div>`}
     </div>
     <form class="glass panel deposit" id="dep" novalidate>
       <h2>Open a position</h2>
@@ -602,7 +626,7 @@ function chartBase(el, h) {
 }
 function drawCharts(p) {
   const prec = clamp(Math.ceil(-Math.log10(p.P)) + 4, 2, 12), fmt = { type: 'price', precision: prec, minMove: +(10 ** -prec).toFixed(prec) };
-  const a = $('pxChart'), b = $('simChart'); if (!a || !window.LightweightCharts) return;
+  const a = $('pxChart'), b = $('simChart'); if (!a || !window.LightweightCharts || !S.sim) return;
   const c1 = chartBase(a, 280), s1 = c1.addCandlestickSeries({ upColor: '#4f8a66', downColor: '#b9647a', wickUpColor: '#4f8a66', wickDownColor: '#b9647a', borderVisible: false, priceFormat: fmt });
   s1.setData(p.candles); const e = edges(p.P, S.form.w);
   for (const [v, t] of [[e.b, 'Ceiling'], [e.a, 'Floor']]) s1.createPriceLine({ price: v, color: '#3f7355', lineWidth: 1, lineStyle: 2, title: t });
@@ -623,7 +647,7 @@ function route() {
   document.body.dataset.view = view;
   if (typeof FX !== 'undefined') FX.mount(view);
   document.querySelectorAll('[data-nav]').forEach(a => a.classList.toggle('on', a.dataset.nav === (view === 'pool' ? 'pools' : view)));
-  if (view === 'pool' && S.pools.get(lc(arg))?.candles) { drawCharts(S.pools.get(lc(arg))); if (keep) { const el = $('dep')?.elements[keep[0]]; if (el) { el.focus(); try { el.setSelectionRange(keep[1], keep[1]); } catch { } } } }
+  if (view === 'pool' && S.pools.get(lc(arg))?.candles?.length >= 12) { drawCharts(S.pools.get(lc(arg))); if (keep) { const el = $('dep')?.elements[keep[0]]; if (el) { el.focus(); try { el.setSelectionRange(keep[1], keep[1]); } catch { } } } }
 }
 function paintLive() {
   const v = document.body.dataset.view, set = (k, t) => document.querySelectorAll(`[data-live="${k}"]`).forEach(e => e.textContent = t);
@@ -663,6 +687,7 @@ const ACT = {
   csv() { const rows = [['time', 'pool', 'event', 'detail'], ...DB.log.map(l => [new Date(l.t).toISOString(), l.pair || '', l.what, l.detail || ''])]; const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([rows.map(r => r.map(c => '"' + String(c).replace(/"/g, '""') + '"').join(',')).join('\n')], { type: 'text/csv' })); a.download = 'loxley-activity.csv'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); },
   async reset() { if (await ask({ title: 'Reset the paper account?', body: '<p>All paper positions, balances and activity in this browser are erased and the starting balances return. This cannot be undone.</p>', ok: 'Reset account', danger: true })) { const keep = { custom: DB.custom, rpc: DB.rpc }; DB = Object.assign(fresh(), keep); toast('Paper account reset'); } },
   retry() { location.reload(); },
+  async net() { try { await switchChain(); toast('Wallet switched to Robinhood Chain.'); } catch (e) { toast(e.code === 4001 ? 'Network switch rejected.' : 'This wallet could not switch to Robinhood Chain. Use MetaMask, Rabby or Brave Wallet.', true); } await checkNet(); paintChrome(); },
   connect() { return connect(); },
   wrap() { return Live.wrap(); },
   lswap() { return Live.getMissing(S.pools.get(S.form.pool), S.form); }, ladd(_, x) { return Live.add(x); },
